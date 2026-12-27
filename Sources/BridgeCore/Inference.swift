@@ -6,13 +6,25 @@ public struct Metrics {
     public private(set) var events = [String]()
     public private(set) var speed: Double?
     public private(set) var context: Int?
+    public private(set) var promptSpeed:Double?
+    public private(set) var kvBuffers=[String:Double]()
+    public private(set) var offload:String?
+    public private(set) var generated=0.0
+    public private(set) var seconds=0.0
+    public var average:Double? {seconds>0 ? generated/seconds:nil}
+    public var buffers:Double { allocations.values.reduce(0,+)+kvBuffers.values.reduce(0,+) }
+    public var warnings:[String] {events.filter{$0.hasPrefix("Warning")}}
     private var remainder = ""
     public init() {}
     public mutating func accept(_ chunk: String) {
         let lines = (remainder + chunk).components(separatedBy: "\n")
         remainder = String((lines.last ?? "").suffix(2048))
         for line in lines.dropLast() {
-            if let m = line.firstMatch(
+            if let m=line.firstMatch(of:#/([A-Za-z0-9_]+(?:\[127\.0\.0\.1:\d+\])?)\s+KV buffer size\s*=\s*([\d.]+) MiB/#),let n=Double(m.2),n.isFinite{
+                kvBuffers[String(m.1)]=n*MiB
+            } else if let m=line.firstMatch(of:#/prompt eval time\s*=.+,\s*([\d.]+) tokens per second/#){
+                promptSpeed=Double(m.1)
+            } else if let m = line.firstMatch(
                 of: #/([A-Za-z0-9_]+(?:\[127\.0\.0\.1:\d+\])?)\s+model buffer size\s*=\s*([\d.]+) MiB/#),
                 let n = Double(m.2), n.isFinite
             {
@@ -22,11 +34,15 @@ public struct Metrics {
             } else if let m = line.firstMatch(of: #/\|\s+eval time\s*=.+,\s*([\d.]+) tokens per second/#),
                 let n = Double(m.1)
             {
+                if let counts=line.firstMatch(of:#/eval time\s*=\s*([\d.]+) ms\s*\/\s*(\d+) (?:tokens|runs)/#),let ms=Double(counts.1),let count=Double(counts.2),ms>0{
+                    seconds+=ms/1000;generated+=count
+                }
                 speed = n
                 events.append("Generation • \(m.1) tokens/s")
             } else if let m = line.firstMatch(of: #/n_ctx_slot = (\d+)/#) {
                 context = Int(m.1)
             } else if let m = line.firstMatch(of: #/offloaded (\d+)\/(\d+) layers/#) {
+                offload="\(m.1) of \(m.2)"
                 events.append("Offloaded \(m.1) of \(m.2) layers")
             } else if line.contains("loading model tensors") {
                 events.append("Loading weights")
@@ -35,8 +51,9 @@ public struct Metrics {
             } else if line.contains("listening on http://") {
                 events.append("Listening on loopback")
             } else if line.contains("protocol version mismatch") {
-                events.append("RPC protocol mismatch")
+                events.append("Warning • RPC protocol mismatch")
             }
+            if line.contains("exceeds the training context") || line.contains("possible training context overflow"){events.append("Warning • Requested context exceeds training context")}
             if events.count > 80 { events.removeFirst() }
         }
     }

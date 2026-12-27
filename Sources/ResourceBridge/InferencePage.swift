@@ -6,6 +6,7 @@ struct InferencePage: View {
     @ViewState var prompt = ""
     var running: Bool { state.session != nil }
     var body: some View {
+        MemoryPanel(state:state)
         Panel {
             HStack {
                 Label("llama.cpp server", systemImage: "waveform").font(.headline)
@@ -65,6 +66,8 @@ struct InferencePage: View {
                 "Local API without authentication. Use trusted models and a trusted Mac. Only connect RPC endpoints you control."
             )
         }
+        if !running,let model=state.selected { PlanningPanel(state:state,model:model) }
+        if state.began != nil { BenchmarkPanel(state:state) }
         if running || !state.metrics.events.isEmpty {
             Panel(running ? "Session metrics" : "Last session", "chart.bar") {
                 if state.activeDevices.contains(where: \.remote) {

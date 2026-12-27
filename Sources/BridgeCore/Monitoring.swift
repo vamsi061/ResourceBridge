@@ -34,3 +34,12 @@ public struct Sample: Identifiable {
         workingSet = device.map { Double($0.recommendedMaxWorkingSetSize) }
     }
 }
+
+extension Sample {
+    public static func residentBytes(pid:Int32)->Double? {
+        var info=proc_taskinfo()
+        let count=Int32(MemoryLayout<proc_taskinfo>.size)
+        guard proc_pidinfo(pid,PROC_PIDTASKINFO,0,&info,count)==count else{return nil}
+        return Double(info.pti_resident_size)
+    }
+}

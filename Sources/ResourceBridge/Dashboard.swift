@@ -6,6 +6,7 @@ struct Overview: View {
     @Bindable var state: Workspace
     var mac: Sample { state.sample }
     var body: some View {
+        MemoryPanel(state:state)
         HStack(spacing: 12) {
             Stat("Available RAM", size(mac.available), "of \(size(mac.installed)) installed", "memorychip")
             Stat("Remote RAM", size(state.remoteFree), "Available via SSH", "server.rack", .violet)

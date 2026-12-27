@@ -1,31 +1,30 @@
-# Verification for v0.1.0
+# Verification for v0.2.0
 
-Tested on Apple M4 with 16 GiB of unified memory, macOS 27.2.1, Swift 6.4.2 and the command line developer tools. The Linux target was an x86_64 worker running a compatible RPC service. The tests used an existing SSH identity and strict host verification. No private addresses, keys, personal configuration or model files are included.
+Tested on an Apple M4 Mac with 16 GiB unified memory and an x86_64 Linux worker running a compatible llama.cpp RPC service. The checks used an existing SSH identity, strict host verification and small public model fixtures. No private addresses, keys, account data or local model weights are included.
 
 ## Automated checks
 
-Both `Scripts/test.sh` and `Scripts/test.sh -c release` completed with **19 tests passed and zero failures**. The script supplies the Swift Testing macro plugin path for the standalone developer tools when present.
-
-The suite covers SSH parsing and rejection of shell syntax, loopback forwarding, host identity and cgroups, device parsing, registration order, split weights, allocation evidence, context and staging estimates, malformed GGUF data, missing split parts, stale symlink previews, backup retention, refusal to replace directories, resumable files, non-overwrite behavior, SQLite round trips, subprocess output and timeouts.
+`Scripts/test.sh` completed with **36 tests passed and zero failures**. The suite covers SSH parsing and shell rejection, worker identity and cgroups, RPC device parsing and memory caps, estimates, GGUF metadata, split manifests, range validation, resumable history, SHA-256 and file safety, WebDAV space guards, Ollama identifiers, SQLite preferences, subprocess output and timeouts.
 
 ## Live checks
 
 | Check | Observed result |
 | --- | --- |
-| Native launch | The app extracted from the release ZIP opened and showed live memory samples and mounted storage. |
-| Worker wizard | Parsed an SSH command, saved an offline temporary profile, confirmed removal and returned to the empty state. |
-| SSH and RPC | A real resource probe returned Linux, four logical CPUs and about 6.9 GiB available. A separate temporary forward exposed the worker on loopback. The original tunnel remained available. |
-| Device discovery | llama.cpp 1.2.0-dev, revision 525dba5, listed MTL0 and RPC0. The latter reported 8,032 MiB free. |
-| Generation | The native application ran the small [TinyStories GGUF](https://huggingface.co/ggml-org/models/tree/main/tinyllamas) with 128-token context and a 1,1 split. The server logged 4.94 MiB CPU, 2.14 MiB Metal and 10.41 MiB RPC model buffers. The in-app benchmark received 16 tokens in 19.93 seconds with a reported generation rate of 1.34 tokens/s. |
-| Responses API | A separate distributed request returned HTTP 200 and eight generated tokens. |
-| Codex CLI | Version 0.172.0 completed an isolated, ephemeral, read-only request against a local llama.cpp Responses endpoint with a [small instruction model](https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF). It echoed context and did not follow the prompt reliably. The test verified transport only. |
-| Storage | Detected a live TDrive WebDAV mount, rejected a stale mount directory and identified a broken Ollama blobs link. With approval, exchanged the link, retained the original and verified a 397,807,936-byte blob through the repaired path. The Models page found the manifest. |
-| Packaging | Verified the ad hoc app and helper signatures, the DMG checksum and SHA-256 values of both archives. |
+| Native app | Built and launched the SwiftUI app with the new Downloads page and live resource panels. |
+| Hugging Face | Listed public GGUF variants against a pinned repository revision, grouped a complete three-file split, downloaded small fixtures, resumed an interrupted transfer and rechecked its SHA-256. |
+| TDrive WebDAV | Wrote and verified a small public GGUF fixture in a new test folder. The provider rejected atomic rename; the app completed through exclusive destination creation, copy and final digest verification. |
+| SSH destination | Streamed a small GGUF fixture to the Linux worker’s `~/models` directory and checked its remote size and SHA-256. The pre-existing tunnel stayed available. |
+| Ollama | Pulled `all-minilm:22m` into an isolated 43.8 MiB test store, checked the manifest and each blob digest, and confirmed the tag with the isolated Ollama CLI. The normal Ollama model root was not changed. |
+| llama.cpp RPC | The app recognized MTL0 and RPC0. A 128-token-context TinyStories smoke test generated 16 tokens, reported model buffers on both devices and showed a 1.40 tokens/s generation rate. It also surfaced the model’s training-context warning. |
+| Resource estimate | Read the public Ornith IQ3_M metadata and bounded GGUF header, then estimated an 8192-token context with a 3:2 local/RPC split. The UI returned “May fit”; the 16.97 GB weights were not downloaded or run. |
+| Package | The release app and helper are ad hoc signed. The DMG is verified and SHA-256 checksums are generated for the DMG and ZIP. |
 
-![Distributed run in the native inference panel](Images/inference.png)
+![Live resource readings in the v0.2.0 app](Images/overview.png)
 
-The screenshots show real data in a development build. A temporary in-memory profile used the label Linux worker. Starting a new installation creates no sample workers. The reported rates describe one short test on a small model and should not be used to predict large-model throughput.
+![Distributed inference smoke test in the v0.2.0 app](Images/inference.png)
+
+The inference screenshot shows a real small-model run, including the training-context warning. The measured speed is for this short smoke test only. The resource readings are snapshots and are not a guarantee that a larger model will load.
 
 ## Unverified scenarios
 
-No Windows worker or second independent Linux worker was available for testing. Starting a new remote RPC daemon was not exercised because the target already had a working service. Windows probing, multi-worker splits, forced disconnect recovery, large WebDAV transfers and third-party clients other than Codex remain unverified. No system load or long-duration stability claims are made. Read the [known limits](Roadmap.md).
+No Windows worker, second independent worker, multi-worker transfer, large model download, long-duration transfer or direct URL download was tested. The Ornith estimate did not load weights. Direct URL behavior depends on the origin’s HTTPS, size and validator metadata. Provider quota reporting and random-access performance vary. Read the [known limits](Roadmap.md).

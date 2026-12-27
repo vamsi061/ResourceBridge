@@ -2,6 +2,7 @@ import Foundation
 
 public struct Header {
     public var architecture: String?, quant: String?, context: Int?, kvBytes: Double?
+    public var layers:Int?
     public var valid = false
     public init() {}
     public init(_ data: Data) {
@@ -40,16 +41,17 @@ public struct Header {
                 [
                     0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 7: "Q8_0", 8: "Q5_0", 9: "Q5_1", 10: "Q2_K",
                     11: "Q3_K_S", 12: "Q3_K_M", 13: "Q3_K_L", 14: "Q4_K_S", 15: "Q4_K_M", 16: "Q5_K_S",
-                    17: "Q5_K_M", 18: "Q6_K", 32: "BF16",
+                    17: "Q5_K_M", 18: "Q6_K", 22:"IQ3_XS",23:"IQ3_XXS", 26:"IQ3_S", 27:"IQ3_M", 32: "BF16",
                 ][t]
         }
         if let arch = architecture {
+            layers=meta[arch+".block_count"]
             context = meta[arch + ".context_length"]
-            if let layers = meta[arch + ".block_count"], let emb = meta[arch + ".embedding_length"],
+            if let layers = meta[arch + ".block_count"], layers<100000,let emb = meta[arch + ".embedding_length"],
                 let heads = meta[arch + ".attention.head_count"], heads > 0, emb >= heads, layers > 0
             {
                 kvBytes =
-                    4 * Double(layers) * Double(emb / heads)
+                    4 * Double(layers) * Double(meta[arch+".attention.key_length"] ?? (emb / heads))
                     * Double(meta[arch + ".attention.head_count_kv"] ?? heads)
             }
         }

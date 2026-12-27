@@ -1,8 +1,8 @@
 # Setup
 
-## Install the preview
+## Install v0.2.0
 
-Choose the arm64 DMG or ZIP from the [release page](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.1.0). Compare the downloaded file’s SHA-256 with the published checksum. From the directory containing the download, run `shasum -a 256 ResourceBridge-0.1.0-arm64.dmg`. Open the disk image and drag the app to Applications. The archive is an alternative to the disk image.
+Choose the arm64 DMG or ZIP from the [v0.2.0 release page](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.2.0). Compare the downloaded file’s SHA-256 with `SHA256SUMS.txt`. From the directory containing the download, run `shasum -a 256 ResourceBridge-0.2.0-arm64.dmg`. Open the disk image and drag the app to Applications. The archive is an alternative to the disk image.
 
 This build carries an ad hoc signature. It has no Developer ID or notarization ticket. If macOS blocks it, review the source and build locally. Keep Gatekeeper enabled.
 
@@ -13,7 +13,7 @@ Install Apple’s command line developer tools or Xcode with a current macOS SDK
 ```sh
 git clone https://github.com/vamsi061/ResourceBridge.git
 cd ResourceBridge
-git checkout v0.1.0
+git checkout v0.2.0
 Scripts/test.sh
 Scripts/build-app.sh
 open dist/ResourceBridge.app
@@ -43,13 +43,23 @@ Models scans standard local folders, Ollama manifests and mounted TDrive storage
 
 Choose a model and start the server on a free loopback port. Start with a modest context. Test with **Benchmark**, then review the filtered server events, context use and buffer allocations. Only a successful response with reported model buffers on each selected device qualifies as verified. The prompt tester sends independent requests. Stop the server before changing devices.
 
-## TDrive and file transfers
+## TDrive integration
 
 Open TDrive, mount the provider and refresh Storage. ResourceBridge checks the actual filesystem beneath `~/Library/Caches/TDrive/mounts/mount-*/Mac`. An empty directory left by a previous mount is insufficient. The checker examines `~/.ollama-tdrive/models/blobs`. A proposed target must be an existing readable `Mac/ollama/models/blobs` directory.
 
 Pause Ollama activity before changing links. Review the current and proposed destinations. Confirmation rechecks the filesystem and symlink, exchanges the links atomically and verifies the result. The old link remains next to the current one as `.blobs-backup-<UUID>`. Keep this backup until you have verified your models. No weights move. If the target changes, refresh and review again.
 
-**Copy or resume** selects one file followed by a destination directory. Existing final files are never overwritten. Reselect the same pair to verify and resume a hidden partial copy. Some WebDAV implementations lack file locks or exclusive rename. In that case the app stops and reports the limitation. Capacity marked Unknown means the provider supplies no reliable quota.
+## Download models
+
+Open **Downloads → Download Model**. Paste a Hugging Face repository or file URL, an Ollama model name, or a stable direct HTTPS URL ending in `.gguf` or `.safetensors`. Hugging Face variants are resolved against a repository commit and incomplete split sets are hidden. A private repository needs a read token saved in Keychain; the token is only sent to Hugging Face and is not written to the download history.
+
+Choose a final directory on this Mac, a mounted volume such as TDrive, or an enabled Linux SSH worker. An optional local staging directory lets you fetch to local storage before copying to a mounted destination. Keep the displayed staging reserve available. The queue runs one transfer at a time. It checks the destination before writing, reports progress, verifies published hashes where available, and calculates SHA-256 for every completed file. A file with an existing name is verified when a trusted digest exists; completed files are not overwritten. A partial HTTP download resumes only when the source provides a safe range validator. Queue state is restored after relaunch, where you can review the destination and resume.
+
+The Ollama source creates an isolated Ollama process that uses the chosen store. It does not change the model root of an existing Ollama server. The app checks the resulting local manifest and every layer digest. Ollama’s own managed pull is not resumable through ResourceBridge.
+
+Remote GGUF downloads stream to the worker’s `~/models` directory over the selected SSH profile. The worker file is checked by byte count and SHA-256 before it is published. Ollama registry pulls currently require a mounted destination and use a mounted Ollama store.
+
+TDrive and WebDAV quotas can be unknown. Some providers reject atomic rename, so ResourceBridge uses an exclusive final-file create, copies the verified partial and rechecks the final digest. If a write or remount check fails, the partial is retained for review. Capacity marked Unknown means the provider supplies no reliable quota.
 
 ## Codex CLI
 

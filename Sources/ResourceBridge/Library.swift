@@ -11,6 +11,7 @@ struct Library: View {
         HStack {
             TextField("Filter models", text: $search).textFieldStyle(.roundedBorder)
             Spacer()
+            Button("Download Model",systemImage:"arrow.down.circle"){state.transfers.showForm=true}.buttonStyle(.borderedProminent)
             Menu("Scan SSH") { ForEach(state.uniqueWorkers) { w in Button(w.name) { state.indexSSH(w) } } }
                 .disabled(state.uniqueWorkers.isEmpty).fixedSize()
             Button("Add folder…", systemImage: "folder.badge.plus") { state.addFolder() }.disabled(state.scanning)

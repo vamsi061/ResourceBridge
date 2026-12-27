@@ -66,6 +66,7 @@ public struct Device: Identifiable, Equatable {
 public struct Plan: Codable {
     public var context = 4096, layers = 99, port = 8080
     public var split = ""
+    public var batch:Int?
     public init() {}
     public func ratios(count: Int) throws -> [Double] {
         if split.trimmingCharacters(in: .whitespaces).isEmpty { return [] }
@@ -94,6 +95,10 @@ public struct Plan: Codable {
             if !weights.isEmpty { args += ["--tensor-split", weights.map { String($0) }.joined(separator: ",")] }
         }
         args += ["-ngl", String(layers), "-c", String(context), "-lv", "4"]
+        if let batch {
+            guard (1...8192).contains(batch) else{throw Failure("Batch size must be between 1 and 8192.")}
+            args += ["-b",String(batch)]
+        }
         if server {
             args += [
                 "--host", "127.0.0.1", "--port", String(port), "--alias", "resourcebridge", "-np", "1",

@@ -23,6 +23,7 @@ public final class Child: @unchecked Sendable {
     private let process = Process()
     private let lock = NSLock()
     private var cancelled = false
+    public var pid:Int32? {process.isRunning ? process.processIdentifier:nil}
     public init() {}
     public func stop() {
         lock.lock()

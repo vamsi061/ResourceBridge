@@ -26,7 +26,7 @@ struct Shell: View {
                 }.padding(.leading, 18).padding(.top, 12)
                 List(selection: $state.page) {
                     group("Workspace", [.overview, .cluster, .ssh, .storage])
-                    group("AI tools", [.models, .inference, .integrations])
+                    group("AI tools", [.models, .downloads, .inference, .integrations])
                     group("System", [.diagnostics, .settings])
                 }.listStyle(.sidebar)
                 Divider()
@@ -69,6 +69,7 @@ struct Shell: View {
                 }.padding(.horizontal, 26).padding(.top, 10).padding(.bottom, 20)
             }.id(state.page).background(Color(nsColor: .windowBackgroundColor)).navigationTitle("")
         }.task { await state.start() }
+        .sheet(isPresented:$state.transfers.showForm){DownloadForm(state:state)}
     }
     func group(_ title: String, _ pages: [Page]) -> some View {
         Section(title) {
@@ -81,6 +82,7 @@ struct Shell: View {
         case .ssh: Connections(state: state)
         case .cluster: Cluster(state: state)
         case .storage: StoragePage(state: state)
+        case .downloads: Downloads(state:state)
         case .models: Library(state: state)
         case .inference: InferencePage(state: state)
         case .integrations: Integrations(state: state)

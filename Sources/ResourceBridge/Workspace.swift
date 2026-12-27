@@ -12,6 +12,9 @@ struct Preferences: Codable {
     var interval = 3
 }
 @MainActor @Observable final class Workspace {
+    var transfers = Transfers()
+    var lastStorageScan = Date.distantPast
+    var storageScanning = false
     var page = Page.overview
     var busy = 0
     var notice = ""
@@ -45,6 +48,7 @@ struct Preferences: Codable {
         for w in prefs.workers where hosts[w.id] != nil { probe(w) }
     }
     func stopAll() {
+        transfers.stop()
         stopServer()
         transfer?.cancel()
         wanted.removeAll()
@@ -142,11 +146,12 @@ struct Preferences: Codable {
         discover()
     }
     func maintain() {
-        if !selectedPorts.isEmpty, session == nil, !discovering, let last = checkedAt,
-            Date().timeIntervalSince(last) > 60
+        if Date().timeIntervalSince(lastStorageScan) > (transfers.running==nil ? 12:3){scanStorage()}
+        sampleProcess()
+        if session == nil, !discovering, let last = checkedAt,
+            Date().timeIntervalSince(last) > 25
         {
-            checkedAt = Date()
-            discover()
+            discover(preserve:true)
         }
         for w in prefs.workers where w.enabled {
             if let h = hosts[w.id], Date().timeIntervalSince(h.date) > 60 { probe(w) }
@@ -173,10 +178,10 @@ struct Preferences: Codable {
     var rpcFree: Double? { rpcDevices.isEmpty ? nil : rpcDevices.map(\.free).reduce(0, +) }
     var clusterText: String { "\(rpcDevices.count) RPC \(rpcDevices.count==1 ? "device":"devices")" }
     var version = ""
-    func discover() {
+    func discover(preserve:Bool=false) {
         let token = UUID()
         discovery = token
-        devices = []
+        if !preserve{devices = []}
         deviceError = ""
         discovering = true
         let chain = tools
@@ -194,7 +199,7 @@ struct Preferences: Codable {
                 {
                     version = output.components(separatedBy: "\n").first { $0.contains("version:") } ?? ""
                 }
-            } catch { if discovery == token { deviceError = error.localizedDescription } }
+            } catch { if discovery == token { devices=[];checkedAt=Date();deviceError = error.localizedDescription } }
         }
     }
 
@@ -203,13 +208,16 @@ struct Preferences: Codable {
     var transfer: Task<Void, Never>?
     var fraction = 0.0
     func scanStorage() {
-        busy += 1
+        guard !storageScanning else{return}
+        storageScanning=true
+        lastStorageScan=Date()
         Task {
-            defer { busy -= 1 }
+            defer { storageScanning=false }
             let provider = MountedVolumes()
             let (mounted, report) = await Task.detached(priority: .utility) {
                 (provider.volumes(), TeleDrive().inspect())
             }.value
+            if let old=tele,old.mounts != report.mounts {index()}
             tele = report
             volumes =
                 mounted.filter { !$0.url.path.contains("/TDrive/mounts/") }
@@ -267,24 +275,15 @@ struct Preferences: Codable {
     var models: [Model] { catalog + prefs.workers.filter { $0.enabled }.flatMap { remoteModels[$0.id] ?? [] } }
     var selected: Model?
     var scanning = false
-    var memoryBudget: Double? {
-        guard !discovering, deviceError.isEmpty else { return nil }
-        guard let local = sample.available else { return nil }
-        let metal = devices.first { !$0.remote }?.free ?? local
-        let byHost = Dictionary(grouping: rpcDevices, by: \.label)
-        let remote = byHost.reduce(0.0) { result, entry in
-            let reported = entry.value.map(\.free).reduce(0, +)
-            guard let match = ports.first(where: { "127.0.0.1:\($0.value)" == entry.key }) else {
-                return result + reported
-            }
-            return result + min(reported, hosts[match.key]?.free ?? 0)
-        }
-        return min(local, metal) + remote
-    }
+    var memoryBudget:Double? {activeMemory}
+    var before:Double?;var after:Double?;var resident:Double?;var peak:Double?
+    var sessionMemory=DeviceMemory(devices:[],external:nil,managed:[:],age:0)
+    var began:Date?;var stopped:Date?;var sessionError:String?
     func index() {
         guard !scanning else { return }
         scanning = true
         busy += 1
+        let downloadedStores = transfers.jobs.filter{$0.source == .ollama && $0.status == .completed}.compactMap{try? OllamaStore.root(for:$0.target)}
         let extra = prefs.folders.map { URL(fileURLWithPath: $0) }
         Task {
             let items = await Task.detached(priority: .utility) {
@@ -295,7 +294,7 @@ struct Preferences: Codable {
                 let stores = [".ollama/models", ".ollama-tdrive/models"].map { home.appending(path: $0) }
                 return Catalog().scan(
                     roots: roots + extra + cloud,
-                    ollama: stores + cloud.map { $0.appending(path: "ollama/models") })
+                    ollama: Array(Set(stores+downloadedStores)) + cloud.map { $0.appending(path: "ollama/models") })
             }.value
             catalog = items
             if let current = selected { selected = items.first { $0.id == current.id } }
@@ -358,6 +357,9 @@ struct Preferences: Codable {
             _ = try Loopback.available(prefs.plan.port)
             job.arguments += try prefs.plan.arguments(path: model.path, ports: selectedPorts, devices: devices)
             let child = Child()
+            if !selectedPorts.isEmpty && reading.slices.filter(\.remote).count != rpcDevices.count {throw Failure("A worker is stale or duplicated. Refresh RAM Cluster first.")}
+            sessionMemory=reading;before=reading.total;after=nil;peak=nil;resident=nil
+            began=Date();stopped=nil;sessionError=nil
             session = child
             serverStarted = Date()
             metrics = Metrics()
@@ -375,7 +377,7 @@ struct Preferences: Codable {
                         stream: { [weak self = self] part in
                             Task { @MainActor in if self?.session === child { self?.metrics.accept(part) } }
                         })
-                } catch { if session === child { notice = error.localizedDescription } }
+                } catch { if session === child { notice = error.localizedDescription;sessionError=notice } }
                 if session === child { stopServer() }
             }
             Task {
@@ -383,12 +385,14 @@ struct Preferences: Codable {
                     let ready = await api.healthy(port: activePlan.port)
                     guard session === child else { return }
                     healthy = ready
+                    if ready && after==nil {after=remainingNow}
                     try? await Task.sleep(for: .seconds(ready ? 5 : 2))
                 }
             }
         } catch { notice = error.localizedDescription }
     }
     func stopServer() {
+        if session != nil {stopped=Date();sampleProcess()}
         session?.stop()
         session = nil
         serverStarted = nil
@@ -405,9 +409,10 @@ struct Preferences: Codable {
             do {
                 let r = try await api.respond(port: activePlan.port, prompt: prompt, limit: benchmark ? 16 : 128)
                 guard session === child else { return }
+                sessionError=nil
                 reply = r
                 chat.append("Model  ·  " + r.text)
-            } catch { if session === child { notice = error.localizedDescription } }
+            } catch { if session === child { notice = error.localizedDescription;sessionError=notice } }
             if session === child { sending = false }
         }
     }

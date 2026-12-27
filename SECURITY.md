@@ -9,7 +9,9 @@
 
 ## SSH and secrets
 
-The command parser accepts a restricted subset of ssh arguments. It does not evaluate shell syntax. Remote operations use fixed commands. Only validated numeric port values are interpolated. SSH runs in batch mode with strict known-host checks, no agent forwarding, no known-host updates and no automatic host-key enrollment. Identity paths, hostnames and usernames are local configuration data. Passwords and private key bytes are never requested. Use OpenSSH and the macOS agent or Keychain to unlock identities.
+The command parser accepts a restricted subset of ssh arguments. It does not evaluate shell syntax. Remote operations use fixed commands and validated file leaf names. SSH runs in batch mode with strict known-host checks, no agent forwarding, no known-host updates and no automatic host-key enrollment. Identity paths, hostnames and usernames are local configuration data. Passwords and private key bytes are never requested. Use OpenSSH and the macOS agent or Keychain to unlock identities.
+
+Hugging Face read tokens can be saved in Keychain. The app sends a saved token only to the Hugging Face host over HTTPS, removes it when a redirect leaves that host, and does not put it in download history. Direct model URLs must use HTTPS and cannot include embedded credentials or query strings.
 
 Preferences reside in `~/Library/Application Support/ResourceBridge/settings.sqlite` within a user-only directory. They are not encrypted separately. The app has no telemetry or account sign-in. It keeps filtered inference events and the prompt tester in memory. It does not intentionally write transcripts or raw process output to disk. System logs, crash reports, external tools and the clipboard have their own privacy policies. Review screenshots and pasted commands before sharing them.
 
@@ -17,7 +19,7 @@ Preferences reside in `~/Library/Application Support/ResourceBridge/settings.sql
 
 Only repair a broken symbolic link after reviewing the current and proposed paths. Pause other writers. An unmounted directory, ordinary directory at the link path or a changed target prevents the normal repair. The old symlink stays in a hidden backup. An interrupted operation can leave an extra hidden link. Inspect it before changing anything.
 
-File copies never intentionally replace a completed destination. A partial file is retained on interruption. Resume compares existing bytes with the source. The app checks length and modification time, not cryptographic integrity. Keep backups and use trusted directories. Avoid untrusted concurrent writers.
+Downloads never intentionally replace a completed destination. HTTP resume validates a strong ETag or published digest and the exact Content-Range before appending. File length and SHA-256 are checked before publication, then the digest is recorded in local history. On mounted providers that reject atomic rename, the app uses an exclusive create, copies and rechecks the final file. SSH jobs use a generated partial name and validated model filename. Ollama runs an isolated process for its selected store and verifies the manifest layers after pull. Keep backups and use trusted directories. Avoid untrusted concurrent writers.
 
 ## Distribution and reports
 
