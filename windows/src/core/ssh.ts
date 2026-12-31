@@ -177,9 +177,13 @@ export function workerJob(w: Worker, action: WorkerAction): Job {
       if (action.start) {
         args[2] = "-tt";
         if (w.windows) throw new Failure("Start the Windows RPC process separately, then choose Tunnel.");
+        // Reuse an RPC server that already listens on the port. Starting a second one fails to bind and closes the tunnel.
         remote =
+          `p=${w.rpcPort}; ` +
+          `if command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -q "127\\.0\\.0\\.1:$p "; then exec cat; fi; ` +
+          `if command -v netstat >/dev/null 2>&1 && netstat -ltn 2>/dev/null | grep -q "127\\.0\\.0\\.1:$p "; then exec cat; fi; ` +
           `for b in ggml-rpc-server rpc-server "$HOME/llama.cpp/build/bin/ggml-rpc-server" "$HOME/llama.cpp/build/bin/rpc-server"; do ` +
-          `if command -v "$b" >/dev/null 2>&1; then exec "$b" --host 127.0.0.1 --port ${w.rpcPort}; fi; done; ` +
+          `if command -v "$b" >/dev/null 2>&1; then exec "$b" --host 127.0.0.1 --port $p; fi; done; ` +
           `echo 'rpc-server not found' >&2; exit 127`;
       } else {
         args.push("-N");
