@@ -389,8 +389,15 @@ function pageInference() {
       ${running ? `<button class="small danger" onclick="App.stopServer()">■ Stop</button>` : `<button class="small primary" ${!sel || S.discovering ? "disabled" : ""} onclick="App.startServer()">▶ Start server</button>`}</div>
     ${running
       ? `${detail("Model", S.activeName)}${!S.healthy ? `<div class="hint" style="margin-top:6px">${esc((S.metrics.events || []).slice(-1)[0] || "Waiting for llama.cpp…")}</div>` : ""}`
-      : `<div class="row wrap" style="margin-top:8px"><span>${esc(sel ? sel.name : "Choose a GGUF or Ollama model")}</span><button class="small" onclick="App.go('Models')">Browse models</button>
+      : `<div class="row wrap" style="margin-top:8px">
+          <select style="flex:1;min-width:220px" ${S.discovering ? "disabled" : ""} onchange="App.pickModelAndStart(this.value)">
+            <option value="">${S.models.length ? "Pick a model…" : "No models found. Scan on the Models page."}</option>
+            ${S.models.map((m) => `<option value="${esc(m.id)}" ${m.id === S.selectedId ? "selected" : ""} ${m.problem ? "disabled" : ""}>${esc(m.name)}${m.problem ? " (has a problem)" : ""}</option>`).join("")}
+          </select>
+          ${sel ? `<button class="small primary" ${S.discovering ? "disabled" : ""} onclick="App.startServer()">▶ Start server</button>` : ""}
+          <button class="small" onclick="App.go('Models')">Manage models</button>
           ${sel && S.tools.cli ? `<button class="small" ${S.discovering ? "disabled" : ""} onclick="App.copyCli()">Copy CLI command</button>` : ""}</div>
+        <div class="hint" style="margin-top:6px">Pick a model from the list. The server starts by itself.</div>
         <div style="margin-top:10px">${planEditor("inf", true, false)}</div>`}
     <div class="hr"></div>
     ${detail("Devices", (running ? S.activeDevices : S.devices).map((d) => d.id).join(", ") || "Default")}
@@ -442,7 +449,7 @@ function pageInference() {
   }).join("");
   const chatEmpty = running
     ? (S.healthy ? "Type a message below to test the model." : "Server is starting. Chat opens when the health check passes.")
-    : "Pick a model and press Start server. Then type here to test it.";
+    : "Pick a model from the list above. The server starts by itself. Then type here to test it.";
   const testPanel = panel("Chat • test the model", `
       <div id="chat-box" class="chat-box">${bubbles || `<div class="empty" style="padding:16px 8px"><div class="hint">${esc(chatEmpty)}</div></div>`}${S.sending ? `<div class="msg model"><div class="msg-role">${esc(S.activeName || "Model")}</div><div class="msg-body">Generating…</div></div>` : ""}</div>
       <div class="row wrap" style="margin-top:10px"><input data-keep="prompt_input" placeholder="${S.healthy ? "Type a message and press Enter" : "Start the server to chat"}" style="flex:1;min-width:220px" value="" onkeydown="if(event.key==='Enter')App.sendPrompt(false)">
@@ -885,7 +892,12 @@ const App = {
   scanSSH(id) { if (id) act("indexSSH", { workerId: id }); },
   async useModel(id) {
     const res = await act("selectModel", { id });
-    if (res.ok) { page = "Inference"; render(); }
+    if (res.ok) { page = "Inference"; render(); await act("startServer"); }
+  },
+  async pickModelAndStart(id) {
+    if (!id) return;
+    const res = await act("selectModel", { id });
+    if (res.ok) await act("startServer");
   },
   reveal(path) { act("reveal", { path }); },
 
