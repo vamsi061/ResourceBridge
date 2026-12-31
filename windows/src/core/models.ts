@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Failure, MiB, home, runJob, size } from "./util";
-import { type Worker, workerJob } from "./ssh";
+import { Failure, MiB, home, size } from "./util";
+import { type Worker, runJob, workerJob } from "./ssh";
 
 export interface Header {
   architecture?: string;

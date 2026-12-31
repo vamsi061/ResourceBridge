@@ -407,6 +407,11 @@ export class Workspace {
           if (this.tunnels[id] !== tunnel) return;
           this.ports[id] = port;
           this.discover();
+          // The remote RPC server may need a moment to start. Retry once if no device answered.
+          setTimeout(() => {
+            if (this.tunnels[id] !== tunnel) return;
+            if (this.devices.length === 0) this.discover();
+          }, 5000);
         }, 2000);
         proc.exited.then((code) => {
           if (this.tunnels[id] !== tunnel) return;
@@ -1071,6 +1076,19 @@ export class Workspace {
         kind: "volume",
         connected: true,
         free: v.free,
+      });
+    }
+    for (const f of this.prefs.folders) {
+      if (!isDir(f) || list.some((t) => t.path.toLowerCase() === f.toLowerCase())) continue;
+      list.push({
+        id: "folder:" + f,
+        name: f + " • Folder",
+        path: f,
+        ssh: null,
+        hostID: null,
+        kind: "folder",
+        connected: true,
+        free: diskStats(f).free,
       });
     }
     for (const w of this.uniqueWorkers) {

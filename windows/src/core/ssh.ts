@@ -72,6 +72,10 @@ export function parseSshCommand(command: string): Worker {
 }
 
 let sshCache: string | null = null;
+function nullConfig(): string {
+  // Windows OpenSSH reads the NUL device. Git's MSYS OpenSSH reads /dev/null.
+  return /[\\/]git[\\/]/i.test(sshBinary()) || /msys/i.test(sshBinary()) ? "/dev/null" : "NUL";
+}
 export function sshBinary(): string {
   if (sshCache) return sshCache;
   const candidates = [
@@ -144,7 +148,7 @@ export interface Job {
 export function workerJob(w: Worker, action: WorkerAction): Job {
   validateWorker(w);
   const args: string[] = [
-    "-F", "NUL", "-T",
+    "-F", nullConfig(), "-T",
     "-o", "BatchMode=yes",
     "-o", "StrictHostKeyChecking=yes",
     "-o", "UpdateHostKeys=no",

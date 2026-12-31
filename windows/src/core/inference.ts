@@ -131,7 +131,7 @@ export function planArguments(
   }
   const args = rpcArguments(ports);
   if (ports.length > 0) {
-    if (!devices.some((d) => !d.remote) || !ports.every((p) => devices.some((d) => d.remote && d.label === `127.0.0.1:${p}`)) || !(plan.layers > 0)) {
+    if (!ports.every((p) => devices.some((d) => d.remote && d.label === `127.0.0.1:${p}`)) || !(plan.layers > 0)) {
       throw new Failure("Verify all RPC devices and enable at least one offloaded layer.");
     }
   }
