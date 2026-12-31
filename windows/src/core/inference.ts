@@ -329,13 +329,17 @@ export interface MemorySlice {
 export class DeviceMemory {
   slices: MemorySlice[] = [];
   stale = false;
-  constructor(devices: Device[], external: number | null, managed: Map<number, WorkerLimit>, age: number) {
+  constructor(devices: Device[], external: number | null, managed: Map<number, WorkerLimit>, age: number, localCpuFree: number | null = null) {
     if (!(age >= 0 && age <= 75)) {
       this.stale = true;
       return;
     }
     const local = devices.find((d) => !d.remote);
     if (local) this.slices.push({ id: local.id, remote: false, free: local.free });
+    else if (localCpuFree != null && localCpuFree > 0) {
+      // CPU-only builds list no device. The CPU runs inference from available RAM.
+      this.slices.push({ id: "CPU", remote: false, free: localCpuFree });
+    }
     const seen = new Set<string>();
     const budget = new Map<string, number>();
     const ids = new Set<string>();

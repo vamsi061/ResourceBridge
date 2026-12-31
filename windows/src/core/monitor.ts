@@ -45,7 +45,7 @@ export async function gpuName(): Promise<string | null> {
 export function sampleLocal(gpu: string | null): Sample {
   const installed = os.totalmem();
   const avail = Math.min(installed, os.freemem());
-  const disk = diskStats(home || "C:\\");
+  const disk = localStorageStats();
   const cpus = os.cpus();
   return {
     id: Date.now(),
@@ -128,7 +128,17 @@ export async function scanVolumes(): Promise<Volume[]> {
 }
 
 export function localDiskFree(): number | null {
-  return diskStats(home || "C:\\").free;
+  return localStorageStats().free;
+}
+
+/** Combined free and total space of all local (non-network) drives. */
+export function localStorageStats(): { free: number | null; total: number | null } {
+  const list = volumes().filter((v) => !v.remote && v.free != null && v.total != null);
+  if (!list.length) return diskStats(home || "C:\\");
+  return {
+    free: list.reduce((a, v) => a + (v.free ?? 0), 0),
+    total: list.reduce((a, v) => a + (v.total ?? 0), 0),
+  };
 }
 
 export function clampGiB(v: number): number {

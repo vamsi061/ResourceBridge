@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   Failure,
@@ -733,7 +734,8 @@ export class Workspace {
       }
     }
     const age = this.checkedAt != null ? Math.max(0, (Date.now() - this.checkedAt) / 1000) : Infinity;
-    return new DeviceMemory(this.devices, this.external, map, age);
+    const last = this.samples[this.samples.length - 1];
+    return new DeviceMemory(this.devices, this.external, map, age, last?.available ?? os.freemem());
   }
   get remainingNow(): number | null {
     if (!this.session || this.before == null || this.metrics.buffers <= 0) return null;

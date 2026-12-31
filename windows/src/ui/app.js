@@ -114,7 +114,7 @@ function memoryPanel() {
   } else if (S.deviceError) {
     foot = `<div class="hint warn-text" style="margin-top:8px">${esc(S.deviceError)}</div>`;
   } else {
-    foot = `<div class="hint" style="margin-top:8px">Device reports include GPU memory on this PC. Managed workers are capped by probed host limits. This total is separate from installed RAM.</div>`;
+    foot = `<div class="hint" style="margin-top:8px">Device reports include GPU memory on this PC. A CPU-only build uses available RAM as its local device. Managed workers are capped by probed host limits.</div>`;
   }
   return `<div class="panel">
     <div class="row top">
@@ -294,6 +294,15 @@ function pageStorage() {
       ${v.total && v.used == null ? "" : ""}
       <div class="progress" style="margin:8px 0"><span style="width:${(pct(v.total - v.free, v.total) * 100).toFixed(1)}%"></span></div>
       <div class="row hint"><span>${fmt(v.total - v.free)} used</span><span class="spacer"></span><span>${fmt(v.free)} free</span><span class="spacer"></span><span>${fmt(v.total)} total</span></div>`)).join("");
+  const locals = S.volumes.filter((v) => !v.remote);
+  const localFree = locals.reduce((a, v) => a + (v.free ?? 0), 0);
+  const localTotal = locals.reduce((a, v) => a + (v.total ?? 0), 0);
+  const combined = locals.length
+    ? panel("This PC • combined drives", `
+      <div class="progress" style="margin:8px 0"><span style="width:${(pct(localTotal - localFree, localTotal) * 100).toFixed(1)}%"></span></div>
+      <div class="row hint"><span>${fmt(localTotal - localFree)} used</span><span class="spacer"></span><span>${fmt(localFree)} free</span><span class="spacer"></span><span>${fmt(localTotal)} total</span></div>
+      <div class="hint" style="margin-top:6px">Sum of ${locals.length} local ${locals.length === 1 ? "drive" : "drives"}: ${locals.map((v) => esc(v.name)).join(", ")}</div>`, "", "▣")
+    : "";
   const sshHomes = S.uniqueWorkerIds.map((id) => {
     const w = S.prefs.workers.find((x) => x.id === id);
     const h = S.hosts[id];
@@ -308,6 +317,7 @@ function pageStorage() {
       </div>
       <div class="hint" style="margin-top:6px">Copies use an exclusive partial file and never replace an existing destination. Resume checks the saved prefix.</div>
     </div>
+    ${combined}
     ${volHtml}
     ${sshHomes}`;
 }
