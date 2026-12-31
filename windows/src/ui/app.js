@@ -622,6 +622,12 @@ function render() {
   const oldChat = document.getElementById("chat-box");
   const chatScroll = oldChat ? oldChat.scrollTop : null;
   const chatAtBottom = oldChat ? oldChat.scrollHeight - oldChat.scrollTop - oldChat.clientHeight < 40 : true;
+  const oldMain = document.querySelector("main");
+  const mainScroll = oldMain ? oldMain.scrollTop : 0;
+  const samePage = lastRenderedPage === page;
+  const oldDialog = document.querySelector(".dialog");
+  const dialogScroll = oldDialog ? oldDialog.scrollTop : 0;
+  const sameModal = modal != null && modal === lastRenderedModal;
   let body;
   switch (page) {
     case "Overview": body = pageOverview(); break;
@@ -638,6 +644,13 @@ function render() {
   }
   document.getElementById("root").innerHTML = sidebar() + `<main>${header()}${notices()}${body}</main>`;
   document.getElementById("modal-root").innerHTML = modalHtml();
+  // The page is redrawn every second. Keep the scroll position so the view does not jump to the top.
+  const newMain = document.querySelector("main");
+  if (newMain) newMain.scrollTop = samePage ? mainScroll : 0;
+  lastRenderedPage = page;
+  const newDialog = document.querySelector(".dialog");
+  if (newDialog) newDialog.scrollTop = sameModal ? dialogScroll : 0;
+  lastRenderedModal = modal;
   document.querySelectorAll("[data-keep]").forEach((el) => {
     const k = el.dataset.keep;
     if (k in kept) {
@@ -667,6 +680,8 @@ function render() {
 }
 
 let lastChatKey = "";
+let lastRenderedPage = "";
+let lastRenderedModal = null;
 
 function pageDownloads() {
   const r = S.rate;
