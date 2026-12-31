@@ -612,6 +612,8 @@ function render() {
     return;
   }
   const active = document.activeElement;
+  // Do not redraw while a drop-down is focused, or the open list closes.
+  if (active && active.tagName === "SELECT") return;
   const activeKey = active && active.dataset ? active.dataset.keep : null;
   const selStart = active && typeof active.selectionStart === "number" ? active.selectionStart : null;
   const selEnd = active && typeof active.selectionEnd === "number" ? active.selectionEnd : null;
@@ -628,6 +630,7 @@ function render() {
   const oldDialog = document.querySelector(".dialog");
   const dialogScroll = oldDialog ? oldDialog.scrollTop : 0;
   const sameModal = modal != null && modal === lastRenderedModal;
+  const openDetails = Array.from(document.querySelectorAll("details")).map((d) => d.open);
   let body;
   switch (page) {
     case "Overview": body = pageOverview(); break;
@@ -651,6 +654,10 @@ function render() {
   const newDialog = document.querySelector(".dialog");
   if (newDialog) newDialog.scrollTop = sameModal ? dialogScroll : 0;
   lastRenderedModal = modal;
+  // Keep expanded sections open across redraws.
+  document.querySelectorAll("details").forEach((d, i) => {
+    if (openDetails[i]) d.open = true;
+  });
   document.querySelectorAll("[data-keep]").forEach((el) => {
     const k = el.dataset.keep;
     if (k in kept) {
@@ -1002,3 +1009,16 @@ async function poll() {
 render();
 poll();
 setInterval(poll, 1000);
+document.addEventListener(
+  "change",
+  (e) => {
+    const t = e.target;
+    if (t && t.tagName === "SELECT") {
+      setTimeout(() => {
+        t.blur();
+        render();
+      }, 150);
+    }
+  },
+  true
+);
