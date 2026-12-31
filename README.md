@@ -2,6 +2,8 @@
 
 A native macOS dashboard for Apple Silicon, SSH workers, mounted storage and llama.cpp inference.
 
+A Windows version is also included in [windows/](windows/README.md). It has the same pages and features and builds to one `ResourceBridge.exe`.
+
 [Download ResourceBridge 0.2.0 for Apple Silicon](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.2.0) · [Changelog](CHANGELOG.md) · [Setup](Docs/Setup.md) · [Architecture](Docs/Architecture.md) · [Test results](Docs/Verification.md) · [Security](SECURITY.md)
 
 ![Live memory readings and a connected Linux worker in ResourceBridge](Docs/Images/overview.png)
