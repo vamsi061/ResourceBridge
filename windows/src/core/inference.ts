@@ -198,7 +198,10 @@ export class Metrics {
       let m: RegExpMatchArray | null;
       if ((m = line.match(/([A-Za-z0-9_]+(?:\[127\.0\.0\.1:\d+\])?)\s+KV buffer size\s*=\s*([\d.]+) MiB/))) {
         const n = Number(m[2]);
-        if (isFinite(n)) this.kvBuffers[m[1]] = n * MiB;
+        if (isFinite(n)) {
+          this.kvBuffers[m[1]] = n * MiB;
+          this.events.push(`Cache ${m[2]} MiB • ${m[1]}`);
+        }
       } else if ((m = line.match(/prompt eval time\s*=.+,\s*([\d.]+) tokens per second/))) {
         this.promptSpeed = Number(m[1]);
       } else if ((m = line.match(/([A-Za-z0-9_]+(?:\[127\.0\.0\.1:\d+\])?)\s+model buffer size\s*=\s*([\d.]+) MiB/))) {
@@ -225,8 +228,12 @@ export class Metrics {
       } else if ((m = line.match(/offloaded (\d+)\/(\d+) layers/))) {
         this.offload = `${m[1]} of ${m[2]}`;
         this.events.push(`Offloaded ${m[1]} of ${m[2]} layers`);
+      } else if (line.includes("loaded meta data")) {
+        this.events.push("Read model metadata");
       } else if (line.includes("loading model tensors")) {
         this.events.push("Loading weights");
+      } else if (line.includes("warming up")) {
+        this.events.push("Warming up");
       } else if (line.includes("model loaded")) {
         this.events.push("Model loaded");
       } else if (line.includes("listening on http://")) {
@@ -262,15 +269,23 @@ export interface Reply {
   seconds: number;
 }
 
-export async function healthy(port: number): Promise<boolean> {
+export async function healthStatus(port: number): Promise<{ ok: boolean; message: string }> {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/health`, { redirect: "error", signal: AbortSignal.timeout(3000) });
-    if (res.status !== 200) return false;
-    const obj: any = await res.json();
-    return obj?.status === "ok";
+    let obj: any = null;
+    try {
+      obj = await res.json();
+    } catch {}
+    if (res.status === 200 && obj?.status === "ok") return { ok: true, message: "" };
+    const msg = obj?.error?.message ?? obj?.message ?? obj?.status;
+    return { ok: false, message: typeof msg === "string" && msg.trim() ? msg.trim().slice(0, 120) : res.status === 503 ? "Loading model" : `Waiting for health check (HTTP ${res.status})` };
   } catch {
-    return false;
+    return { ok: false, message: "Server process is starting" };
   }
+}
+
+export async function healthy(port: number): Promise<boolean> {
+  return (await healthStatus(port)).ok;
 }
 
 export async function respond(port: number, prompt: string, limit: number): Promise<Reply> {

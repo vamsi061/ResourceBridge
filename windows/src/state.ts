@@ -39,7 +39,7 @@ import {
   validateWorker,
   workerJob,
 } from "./core/ssh";
-import { type Device, type Metrics as MetricsType, DeviceMemory, Metrics, type Plan, type Reply, type Toolchain, type WorkerLimit, defaultPlan, discoverDevices, findToolchain, healthy, isReadable, planArguments, quoteArgs, ratios, respond, runEstimate } from "./core/inference";
+import { type Device, type Metrics as MetricsType, DeviceMemory, Metrics, type Plan, type Reply, type Toolchain, type WorkerLimit, defaultPlan, discoverDevices, findToolchain, healthStatus, healthy, isReadable, planArguments, quoteArgs, ratios, respond, runEstimate } from "./core/inference";
 import { type Model, estimateModel, remoteModels, scanCatalog } from "./core/models";
 import {
   Cancelled,
@@ -156,6 +156,7 @@ export class Workspace {
   activeDevices: Device[] = [];
   activeName = "";
   healthy = false;
+  healthMessage = "";
   serverStarted: number | null = null;
   sessionError: string | null = null;
   began: number | null = null;
@@ -785,6 +786,7 @@ export class Workspace {
     this.chat = [];
     this.reply = null;
     this.healthy = false;
+    this.healthMessage = "";
     this.notice = "";
     this.activePlan = { ...this.prefs.plan };
     this.activeDevices = [...this.devices];
@@ -838,9 +840,11 @@ export class Workspace {
 
     const poll = async () => {
       while (this.session === session) {
-        const ok = await healthy(session.plan.port);
+        const h = await healthStatus(session.plan.port);
         if (this.session !== session) return;
+        const ok = h.ok;
         this.healthy = ok;
+        this.healthMessage = ok ? "" : h.message;
         session.healthy = ok;
         if (ok && this.after == null) this.after = this.remainingNow;
         await sleep(ok ? 5000 : 2000);
@@ -859,6 +863,7 @@ export class Workspace {
     this.session = null;
     this.serverStarted = null;
     this.healthy = false;
+    this.healthMessage = "";
     this.chatAbort?.abort();
     this.chatAbort = null;
     this.sending = false;
@@ -1258,6 +1263,7 @@ export class Workspace {
           }
         : null,
       healthy: this.healthy,
+      healthMessage: this.healthMessage,
       baseURL: this.baseURL,
       activeDevices: this.activeDevices,
       activeName: this.activeName,

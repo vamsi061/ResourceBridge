@@ -383,12 +383,29 @@ function estimate(m) {
 function pageInference() {
   const running = !!S.session;
   const sel = S.models.find((m) => m.id === S.selectedId) || null;
-  const statusBadge = running ? badge(S.healthy ? "Healthy" : "Waiting for health check", S.healthy ? "aqua" : "orange") : badge("Stopped");
+  const statusBadge = running ? badge(S.healthy ? "Healthy" : (S.healthMessage || "Starting"), S.healthy ? "aqua" : "orange") : badge("Stopped");
+  const loadingHtml = (() => {
+    if (S.healthy) return "";
+    const events = S.metrics.events || [];
+    const elapsed = Math.max(0, Math.floor((Date.now() - (S.session?.started ?? Date.now())) / 1000));
+    const stage = S.healthMessage || "Starting llama-server.exe and connecting to the workers.";
+    const allocs = Object.keys(S.metrics.allocations || {}).sort().map((k) => detail(k, fmt(S.metrics.allocations[k], 2))).join("");
+    const steps = events.slice(-10).map((e) => `<li>${esc(e)}</li>`).join("");
+    return `<div class="progress-box">
+        <div class="row wrap"><span class="hint">Working</span><span class="spacer"></span><b>${elapsed} s</b></div>
+        <div class="hint" style="margin-top:2px">${esc(stage)}</div>
+        <div class="row wrap" style="margin-top:8px"><span class="hint">Memory reserved</span><span class="spacer"></span><span>${S.metrics.buffers > 0 ? fmt(S.metrics.buffers, 2) : "Not yet"}</span></div>
+        ${allocs ? `<div style="margin-top:4px">${allocs}</div>` : ""}
+        ${S.resident != null ? `<div class="row wrap" style="margin-top:4px"><span class="hint">Server memory in use</span><span class="spacer"></span><span>${fmt(S.resident, 2)}</span></div>` : ""}
+        ${steps ? `<div class="hint" style="margin-top:8px">Recent steps</div><ol class="steps">${steps}</ol>` : ""}
+        <div class="hint" style="margin-top:8px">Big models can take minutes to load, mostly on CPU. This page updates every second. Press Stop to cancel.</div>
+      </div>`;
+  })();
   const serverPanel = panel("", `
     <div class="row"><b>∿ llama.cpp server</b>${statusBadge}<span class="spacer"></span>
       ${running ? `<button class="small danger" onclick="App.stopServer()">■ Stop</button>` : `<button class="small primary" ${!sel || S.discovering ? "disabled" : ""} onclick="App.startServer()">▶ Start server</button>`}</div>
     ${running
-      ? `${detail("Model", S.activeName)}${!S.healthy ? `<div class="hint" style="margin-top:6px">${esc((S.metrics.events || []).slice(-1)[0] || "Waiting for llama.cpp…")}</div>` : ""}`
+      ? `${detail("Model", S.activeName)}${loadingHtml}`
       : `<div class="row wrap" style="margin-top:8px">
           <select style="flex:1;min-width:220px" ${S.discovering ? "disabled" : ""} onchange="App.pickModelAndStart(this.value)">
             <option value="">${S.models.length ? "Pick a model…" : "No models found. Scan on the Models page."}</option>
@@ -448,7 +465,7 @@ function pageInference() {
     return `<div class="msg ${role}"><div class="msg-role">${esc(who)}</div><div class="msg-body">${esc(m[2])}</div></div>`;
   }).join("");
   const chatEmpty = running
-    ? (S.healthy ? "Type a message below to test the model." : "Server is starting. Chat opens when the health check passes.")
+    ? (S.healthy ? "Type a message below to test the model." : "The model is still loading. Chat opens when the server is ready.")
     : "Pick a model from the list above. The server starts by itself. Then type here to test it.";
   const testPanel = panel("Chat • test the model", `
       <div id="chat-box" class="chat-box">${bubbles || `<div class="empty" style="padding:16px 8px"><div class="hint">${esc(chatEmpty)}</div></div>`}${S.sending ? `<div class="msg model"><div class="msg-role">${esc(S.activeName || "Model")}</div><div class="msg-body">Generating…</div></div>` : ""}</div>
