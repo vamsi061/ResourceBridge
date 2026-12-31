@@ -148,14 +148,16 @@ const server = Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
     try {
+      // The UI is embedded in the executable. Never cache it, so an updated app shows at once.
+      const noCache = { "Cache-Control": "no-store" };
       if (req.method === "GET" && url.pathname === "/") {
-        return new Response(indexHtml, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        return new Response(indexHtml, { headers: { "Content-Type": "text/html; charset=utf-8", ...noCache } });
       }
       if (req.method === "GET" && url.pathname === "/style.css") {
-        return new Response(css, { headers: { "Content-Type": "text/css; charset=utf-8" } });
+        return new Response(css, { headers: { "Content-Type": "text/css; charset=utf-8", ...noCache } });
       }
       if (req.method === "GET" && url.pathname === "/app.js") {
-        return new Response(js, { headers: { "Content-Type": "text/javascript; charset=utf-8" } });
+        return new Response(js, { headers: { "Content-Type": "text/javascript; charset=utf-8", ...noCache } });
       }
       if (req.method === "GET" && url.pathname === "/api/state") {
         return Response.json(ws.snapshot(), { headers: { "Cache-Control": "no-store" } });
