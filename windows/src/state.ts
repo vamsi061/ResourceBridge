@@ -887,10 +887,18 @@ export class Workspace {
       if (this.session === session) {
         this.notice = errMessage(e);
         this.sessionError = this.notice;
+        this.chat.push("Error  ·  " + this.notice);
       }
     } finally {
       if (this.session === session) this.sending = false;
+      if (this.chat.length > 200) this.chat = this.chat.slice(-200);
     }
+  }
+
+  clearChat(): void {
+    this.chat = [];
+    this.reply = null;
+    this.sessionError = null;
   }
 
   // ---------- Downloads ----------

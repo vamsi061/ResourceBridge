@@ -432,13 +432,25 @@ function pageInference() {
         ${S.reply ? detail("Context used", `${S.reply.input + S.reply.output} / ${m.context ?? (S.activePlan?.context ?? S.prefs.plan.context)} tokens`) + detail("Last response", `${S.reply.output} tokens in ${S.reply.seconds.toFixed(2)} s`) + detail("Generation rate", m.speed != null ? m.speed.toFixed(2) + " tokens/s" : "Unavailable") : ""}
         <details><summary>Filtered server events • ${(m.events || []).length}</summary><pre class="code mono" style="margin-top:6px">${esc((m.events || []).join("\n"))}</pre></details>`, "", "")
     : "";
-  const testPanel = panel("Test prompt", `
-      <div style="margin-bottom:8px">${(S.chat || []).slice(-8).map((line) => `<div class="chat-line">${esc(line)}</div>`).join("")}</div>
-      <div class="row wrap"><input data-keep="prompt_input" placeholder="Send a standalone prompt" style="flex:1;min-width:220px" value="" onkeydown="if(event.key==='Enter')App.sendPrompt(false)">
-        ${S.sending ? badge("Sending…", "bridge") : ""}
-        <button class="small primary" ${!S.healthy || S.sending ? "disabled" : ""} onclick="App.sendPrompt(false)">Send</button>
-        <button class="small" ${!S.healthy || S.sending ? "disabled" : ""} onclick="App.sendPrompt(true)">Benchmark</button></div>
-      <div class="hint" style="margin-top:8px">Benchmark requests up to 16 tokens. A verified run requires recognized devices, model buffers on each, and a generated response.</div>`, "", "✉");
+  const canSend = S.healthy && !S.sending;
+  const bubbles = (S.chat || []).map((line) => {
+    const m = line.match(/^(You|Model|Error)\s+·\s+([\s\S]*)$/);
+    if (!m) return `<div class="msg system"><div class="msg-body">${esc(line)}</div></div>`;
+    const role = m[1] === "You" ? "user" : m[1] === "Model" ? "model" : "error";
+    const who = role === "user" ? "You" : role === "model" ? (S.activeName || "Model") : "Error";
+    return `<div class="msg ${role}"><div class="msg-role">${esc(who)}</div><div class="msg-body">${esc(m[2])}</div></div>`;
+  }).join("");
+  const chatEmpty = running
+    ? (S.healthy ? "Type a message below to test the model." : "Server is starting. Chat opens when the health check passes.")
+    : "Pick a model and press Start server. Then type here to test it.";
+  const testPanel = panel("Chat • test the model", `
+      <div id="chat-box" class="chat-box">${bubbles || `<div class="empty" style="padding:16px 8px"><div class="hint">${esc(chatEmpty)}</div></div>`}${S.sending ? `<div class="msg model"><div class="msg-role">${esc(S.activeName || "Model")}</div><div class="msg-body">Generating…</div></div>` : ""}</div>
+      <div class="row wrap" style="margin-top:10px"><input data-keep="prompt_input" placeholder="${S.healthy ? "Type a message and press Enter" : "Start the server to chat"}" style="flex:1;min-width:220px" value="" onkeydown="if(event.key==='Enter')App.sendPrompt(false)">
+        <button class="small primary" ${!canSend ? "disabled" : ""} onclick="App.sendPrompt(false)">Send</button>
+        <button class="small" ${!canSend ? "disabled" : ""} onclick="App.sendPrompt(true)">Benchmark</button>
+        <button class="small" ${(S.chat || []).length === 0 ? "disabled" : ""} onclick="App.clearChat()">Clear chat</button>
+        ${S.sending ? badge("Waiting for reply…", "bridge") : ""}</div>
+      <div class="hint" style="margin-top:8px">Each message is a standalone prompt to the model. Chat clears when you start a new server. Benchmark sends a fixed short prompt with up to 16 tokens.</div>`, "", "✉");
   return `${memoryPanel()}${serverPanel}${planning}${bench}${metricsPanel}${testPanel}`;
 }
 
@@ -607,6 +619,9 @@ function render() {
   document.querySelectorAll("[data-keep]").forEach((el) => {
     kept[el.dataset.keep] = el.type === "checkbox" ? el.checked : el.value;
   });
+  const oldChat = document.getElementById("chat-box");
+  const chatScroll = oldChat ? oldChat.scrollTop : null;
+  const chatAtBottom = oldChat ? oldChat.scrollHeight - oldChat.scrollTop - oldChat.clientHeight < 40 : true;
   let body;
   switch (page) {
     case "Overview": body = pageOverview(); break;
@@ -639,7 +654,19 @@ function render() {
       }
     }
   }
+  const chatBox = document.getElementById("chat-box");
+  if (chatBox) {
+    const key = (S.chat || []).length + ":" + (S.sending ? 1 : 0);
+    if (key !== lastChatKey || chatAtBottom) {
+      lastChatKey = key;
+      chatBox.scrollTop = chatBox.scrollHeight;
+    } else if (chatScroll != null) {
+      chatBox.scrollTop = chatScroll;
+    }
+  }
 }
+
+let lastChatKey = "";
 
 function pageDownloads() {
   const r = S.rate;
@@ -858,6 +885,7 @@ const App = {
     if (!benchmark && el) el.value = "";
     act("send", { prompt, benchmark });
   },
+  clearChat() { act("clearChat"); },
 
   // Downloads
   setDlTab(f) { ui.filter = f; render(); },

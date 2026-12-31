@@ -100,6 +100,9 @@ async function handleAction(type: string, p: any): Promise<any> {
     case "send":
       ws.send(String(p.prompt ?? ""), !!p.benchmark).catch(() => {});
       return {};
+    case "clearChat":
+      ws.clearChat();
+      return {};
     case "copyCli":
       return { command: ws.copyCliCommand() };
     case "lookup": {
