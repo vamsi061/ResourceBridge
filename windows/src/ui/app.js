@@ -381,10 +381,16 @@ function estimate(m) {
 }
 
 function pageInference() {
-  const running = !!S.session;
+  const running = !!S.session || S.preparingModel;
   const sel = S.models.find((m) => m.id === S.selectedId) || null;
-  const statusBadge = running ? badge(S.healthy ? "Healthy" : (S.healthMessage || "Starting"), S.healthy ? "aqua" : "orange") : badge("Stopped");
+  const canStart = !!sel && !sel.problem && !sel.remote && !S.discovering;
+  const statusBadge = running ? badge(S.preparingModel ? "Preparing local model" : S.healthy ? "Healthy" : (S.healthMessage || "Starting"), S.healthy ? "aqua" : "orange") : badge("Stopped");
   const loadingHtml = (() => {
+    if (S.preparingModel) return `<div class="progress-box">
+        <div class="row wrap"><span class="hint">Preparing model on local storage</span><span class="spacer"></span><b>${Math.round(S.stagingProgress * 100)}%</b></div>
+        <progress max="1" value="${Math.max(0, Math.min(1, S.stagingProgress))}" style="width:100%;margin-top:8px"></progress>
+        <div class="hint" style="margin-top:6px">Copying network model files to the local cache before llama.cpp loads them.</div>
+      </div>`;
     if (S.healthy) return "";
     const events = S.metrics.events || [];
     const elapsed = Math.max(0, Math.floor((Date.now() - (S.session?.started ?? Date.now())) / 1000));
@@ -403,15 +409,15 @@ function pageInference() {
   })();
   const serverPanel = panel("", `
     <div class="row"><b>∿ llama.cpp server</b>${statusBadge}<span class="spacer"></span>
-      ${running ? `<button class="small danger" onclick="App.stopServer()">■ Stop</button>` : `<button class="small primary" ${!sel || S.discovering ? "disabled" : ""} onclick="App.startServer()">▶ Start server</button>`}</div>
+      ${running ? `<button class="small danger" onclick="App.stopServer()">■ Stop</button>` : `<button class="small primary" ${canStart ? "" : "disabled"} onclick="App.startServer()">▶ Start server</button>`}</div>
     ${running
       ? `${detail("Model", S.activeName)}${loadingHtml}`
       : `<div class="row wrap" style="margin-top:8px">
           <select style="flex:1;min-width:220px" ${S.discovering ? "disabled" : ""} onchange="App.pickModelAndStart(this.value)">
             <option value="">${S.models.length ? "Pick a model…" : "No models found. Scan on the Models page."}</option>
-            ${S.models.map((m) => `<option value="${esc(m.id)}" ${m.id === S.selectedId ? "selected" : ""} ${m.problem ? "disabled" : ""}>${esc(m.name)}${m.problem ? " (has a problem)" : ""}</option>`).join("")}
+            ${S.models.map((m) => `<option value="${esc(m.id)}" ${m.id === S.selectedId ? "selected" : ""} ${m.problem || m.remote ? "disabled" : ""}>${esc(m.name)}${m.problem ? " (has a problem)" : m.remote ? " (worker model; download or mount locally)" : ""}</option>`).join("")}
           </select>
-          ${sel ? `<button class="small primary" ${S.discovering ? "disabled" : ""} onclick="App.startServer()">▶ Start server</button>` : ""}
+          ${sel ? `<button class="small primary" ${canStart ? "" : "disabled"} onclick="App.startServer()">▶ Start server</button>` : ""}
           <button class="small" onclick="App.go('Models')">Manage models</button>
           ${sel && S.tools.cli ? `<button class="small" ${S.discovering ? "disabled" : ""} onclick="App.copyCli()">Copy CLI command</button>` : ""}</div>
         <div class="hint" style="margin-top:6px">Pick a model from the list. The server starts by itself.</div>
@@ -542,7 +548,7 @@ function pageSettings() {
       ${S.prefs.folders.length ? S.prefs.folders.map((p) => `<div class="row" style="padding:2px 0"><span class="mono">${esc(p)}</span><span class="spacer"></span><button class="small" onclick="App.removeFolder(${esc(JSON.stringify(p))})">Stop indexing</button></div>`).join("") : `<div class="hint">No extra folders.</div>`}
       <div class="row" style="margin-top:8px"><input data-keep="settings_folder" placeholder="Folder path, e.g. D:\\Models" style="flex:1" value=""><button onclick="App.addFolderFrom('settings_folder')">Add folder</button></div>
       <div class="hint" style="margin-top:8px">Scans ~\\models, ~\\colibri-models, ~\\llama.cpp\\models, the llama.cpp cache and Ollama manifests.</div>`, "", "▣")}
-    ${panel("About", `<div class="hint">ResourceBridge for Windows (port of v0.2.0) • Profiles and preferences stay on this PC in %APPDATA%\\ResourceBridge. SSH credentials remain with OpenSSH.</div>`)}`;
+    ${panel("About", `<div class="hint">ResourceBridge for Windows 0.3.0 • Profiles and preferences stay on this PC in %APPDATA%\\ResourceBridge. SSH credentials remain with OpenSSH.</div>`)}`;
 }
 
 // ---------- Modals ----------

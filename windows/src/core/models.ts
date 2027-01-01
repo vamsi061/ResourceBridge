@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Failure, MiB, home, size } from "./util";
+import { volumes } from "./monitor";
 import { type Worker, runJob, workerJob } from "./ssh";
 
 export interface Header {
@@ -148,6 +149,12 @@ function inspectFile(
 export async function scanCatalog(roots: string[], ollamaRoots: string[]): Promise<Model[]> {
   const models: Model[] = [];
   const seen = new Set<string>();
+  const networkDrives = new Set(volumes().filter((volume) => volume.remote).map((volume) => volume.path.toUpperCase()));
+  const isNetworkPath = (filePath: string) => {
+    if (filePath.startsWith("\\\\")) return true;
+    const drive = path.parse(path.resolve(filePath)).root.toUpperCase();
+    return networkDrives.has(drive);
+  };
 
   function walk(dir: string, depth: number, visit: (file: string) => void, counter: { n: number }) {
     if (depth > 5 || counter.n > 6000) return;
@@ -211,7 +218,8 @@ export async function scanCatalog(roots: string[], ollamaRoots: string[]): Promi
           }
         }
         const tdrive = /[\\/]TDrive[\\/]/i.test(full);
-        const model = inspectFile(full, name, bytes, tdrive ? "TDrive" : volName, tdrive);
+        const network = tdrive || isNetworkPath(full);
+        const model = inspectFile(full, name, bytes, tdrive ? "TDrive" : network ? "Network storage" : volName, network);
         if (missing) model.problem = "Missing or invalid split GGUF part";
         model.quant = modelQuant(name, model.header);
         models.push(model);
@@ -238,9 +246,10 @@ export async function scanCatalog(roots: string[], ollamaRoots: string[]): Promi
           const n = Number(layer.size);
           if (!isFinite(n) || n <= 0) return;
           const blob = path.join(root, "blobs", layer.digest.replace(":", "-"));
-          const staged = /tdrive/i.test(root);
+          const tdrive = /[\\/]TDrive[\\/]/i.test(root);
+          const staged = tdrive || isNetworkPath(blob);
           const name = path.basename(path.dirname(full)) + ":" + path.basename(full);
-          const m = inspectFile(blob, name, n, staged ? "Ollama · TDrive" : "Ollama", staged);
+          const m = inspectFile(blob, name, n, tdrive ? "Ollama · TDrive" : staged ? "Ollama · Network storage" : "Ollama", staged);
           try {
             if (fs.statSync(blob).size !== n) m.problem = "Missing or incomplete Ollama blob";
           } catch {

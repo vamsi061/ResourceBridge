@@ -4,14 +4,14 @@ import SwiftUI
 struct InferencePage: View {
     @Bindable var state: Workspace
     @ViewState var prompt = ""
-    var running: Bool { state.session != nil }
+    var running: Bool { state.session != nil || state.preparingModel }
     var body: some View {
         MemoryPanel(state:state)
         Panel {
             HStack {
                 Label("llama.cpp server", systemImage: "waveform").font(.headline)
                 Badge(
-                    running ? state.healthy ? "Healthy" : "Waiting for health check" : "Stopped",
+                    state.preparingModel ? "Preparing local model" : running ? state.healthy ? "Healthy" : "Waiting for health check" : "Stopped",
                     running ? state.healthy ? .aqua : .orange : .secondary)
                 Spacer()
                 if running {
@@ -19,18 +19,35 @@ struct InferencePage: View {
                 } else {
                     Button("Start server", systemImage: "play.fill") { state.startServer() }.buttonStyle(
                         .borderedProminent
-                    ).disabled(state.selected == nil || state.discovering)
+                    ).disabled(
+                        state.selected == nil || state.selected?.problem != nil || state.selected?.remote == true
+                            || state.discovering)
                 }
             }
             if running {
                 Detail("Model", state.activeName)
-                if !state.healthy {
+                if state.preparingModel {
+                    ProgressView(value: state.stagingProgress).progressViewStyle(.linear)
+                    Hint("Copying network model to the local cache · \(Int(state.stagingProgress * 100))%")
+                } else if !state.healthy {
                     ProgressView().progressViewStyle(.linear)
-                    Hint(state.metrics.events.last ?? "Waiting for llama.cpp…")
+                    Hint(state.metrics.events.last ?? "Starting llama.cpp and loading model weights…")
                 }
             } else {
                 HStack {
-                    Text(state.selected?.name ?? "Choose a GGUF or Ollama model").lineLimit(1)
+                    Picker("Model", selection: Binding(
+                        get: { state.selected?.id ?? "" },
+                        set: { state.selectModelAndStart($0) }
+                    )) {
+                        Text(state.models.isEmpty ? "No models found" : "Choose a GGUF or Ollama model").tag("")
+                        ForEach(state.models) { model in
+                            Text("\(model.name) · \(model.location)").tag(model.id)
+                                .disabled(model.problem != nil || model.remote)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .help("Picking a model starts the server.")
                     Button("Browse models") { state.page = .models }
                     if let selected = state.selected, let cli = state.tools.cli {
                         Button("Copy CLI command") {

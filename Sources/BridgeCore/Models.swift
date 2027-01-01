@@ -184,10 +184,12 @@ public struct Catalog {
                     let n = layer["size"] as? NSNumber
                 else { continue }
                 let blob = root.appending(path: "blobs/" + digest.replacingOccurrences(of: ":", with: "-"))
-                let staged = root.path.contains("tdrive") || root.path.contains("/TDrive/")
+                let tdrive = root.path.localizedCaseInsensitiveContains("tdrive")
+                let staged = tdrive || Volume(url: blob).remote
                 let name = u.deletingLastPathComponent().lastPathComponent + ":" + u.lastPathComponent
                 var m = inspect(
-                    blob, name: name, bytes: n.doubleValue, location: staged ? "Ollama · TDrive" : "Ollama",
+                    blob, name: name, bytes: n.doubleValue,
+                    location: tdrive ? "Ollama · TDrive" : staged ? "Ollama · Network storage" : "Ollama",
                     staged: staged)
                 if (try? blob.resourceValues(forKeys: [.fileSizeKey]).fileSize) != n.intValue {
                     m.problem = "Missing or incomplete Ollama blob"

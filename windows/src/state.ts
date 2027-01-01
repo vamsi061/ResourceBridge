@@ -41,6 +41,7 @@ import {
 } from "./core/ssh";
 import { type Device, type Metrics as MetricsType, DeviceMemory, Metrics, type Plan, type Reply, type Toolchain, type WorkerLimit, defaultPlan, discoverDevices, findToolchain, healthStatus, healthy, isReadable, planArguments, quoteArgs, ratios, respond, runEstimate } from "./core/inference";
 import { type Model, estimateModel, remoteModels, scanCatalog } from "./core/models";
+import { prepareModel } from "./core/modelCache";
 import {
   Cancelled,
   type DownloadRecord,
@@ -152,6 +153,9 @@ export class Workspace {
   scanning = false;
 
   session: Session | null = null;
+  preparingModel = false;
+  stagingProgress = 0;
+  private stageAbort: AbortController | null = null;
   activePlan: Plan = defaultPlan();
   activeDevices: Device[] = [];
   activeName = "";
@@ -754,7 +758,7 @@ export class Workspace {
   }
 
   async startServer(): Promise<void> {
-    if (this.session) throw new Failure("A server is already running. Stop it first.");
+    if (this.session || this.preparingModel) throw new Failure("A server is already running or preparing. Stop it first.");
     const model = this.selected;
     if (!model || model.problem || model.remote || !isReadable(model.path)) {
       throw new Failure("Choose a readable model in Models.");
@@ -768,7 +772,43 @@ export class Workspace {
     if (!(await portAvailable(this.prefs.plan.port))) {
       throw new Failure(`Port ${this.prefs.plan.port} is in use. Select another port.`);
     }
-    const args = planArguments(this.prefs.plan, model.path, this.selectedPorts, this.devices, true);
+    if (model.staging) {
+      const controller = new AbortController();
+      this.stageAbort = controller;
+      this.preparingModel = true;
+      this.stagingProgress = 0;
+      this.activeName = model.name;
+      this.notice = "Copying model to the local cache…";
+      try {
+        const cachedPath = await prepareModel(model.path, model.bytes, controller.signal, (fraction) => {
+          if (this.stageAbort === controller) this.stagingProgress = fraction;
+        });
+        if (this.stageAbort !== controller || controller.signal.aborted) return;
+        const current = this.selected;
+        if (!current || current.id !== model.id) throw new Failure("The selected model changed during preparation. Select it again and start the server.");
+        this.stageAbort = null;
+        this.preparingModel = false;
+        this.stagingProgress = 1;
+        await this.launchServer(current, cachedPath);
+      } catch (e) {
+        if (this.stageAbort === controller) {
+          this.stageAbort = null;
+          this.preparingModel = false;
+          this.stagingProgress = 0;
+          this.notice = errMessage(e);
+        }
+      }
+      return;
+    }
+    await this.launchServer(model, model.path);
+  }
+
+  private async launchServer(model: Model, modelPath: string): Promise<void> {
+    if (this.session) throw new Failure("A server is already running. Stop it first.");
+    const tools = this.tools;
+    if (!tools.server) throw new Failure("llama-server.exe not found. Select a compatible build in Settings.");
+    if (!(await portAvailable(this.prefs.plan.port))) throw new Failure(`Port ${this.prefs.plan.port} is in use. Select another port.`);
+    const args = planArguments(this.prefs.plan, modelPath, this.selectedPorts, this.devices, true);
     const reading = this.reading;
     if (this.selectedPorts.length > 0 && reading.slices.filter((s) => s.remote).length !== this.rpcDevices.length) {
       throw new Failure("A worker is stale or duplicated. Refresh RAM Cluster first.");
@@ -855,11 +895,17 @@ export class Workspace {
 
   stopServer(): void {
     const session = this.session;
-    if (!session) return;
-    this.stopped = Date.now();
-    try {
-      session.proc.kill();
-    } catch {}
+    if (!session && !this.preparingModel) return;
+    this.stageAbort?.abort();
+    this.stageAbort = null;
+    this.preparingModel = false;
+    this.stagingProgress = 0;
+    if (session) {
+      this.stopped = Date.now();
+      try {
+        session.proc.kill();
+      } catch {}
+    }
     this.session = null;
     this.serverStarted = null;
     this.healthy = false;
@@ -882,12 +928,24 @@ export class Workspace {
     const session = this.session;
     this.sending = true;
     this.chat.push("You  ·  " + prompt);
+    const responseIndex = this.chat.push("Model  ·  ") - 1;
+    const controller = new AbortController();
+    this.chatAbort?.abort();
+    this.chatAbort = controller;
     try {
-      const r = await respond(session.plan.port, prompt, benchmark ? 16 : 128);
+      const r = await respond(
+        session.plan.port,
+        prompt,
+        benchmark ? 16 : 128,
+        (delta) => {
+          if (this.session === session && this.chat[responseIndex]?.startsWith("Model  ·  ")) this.chat[responseIndex] += delta;
+        },
+        controller.signal,
+      );
       if (this.session !== session) return;
       this.sessionError = null;
       this.reply = r;
-      this.chat.push("Model  ·  " + r.text);
+      if (this.chat[responseIndex]?.startsWith("Model  ·  ")) this.chat[responseIndex] = "Model  ·  " + r.text;
     } catch (e) {
       if (this.session === session) {
         this.notice = errMessage(e);
@@ -895,6 +953,7 @@ export class Workspace {
         this.chat.push("Error  ·  " + this.notice);
       }
     } finally {
+      if (this.chatAbort === controller) this.chatAbort = null;
       if (this.session === session) this.sending = false;
       if (this.chat.length > 200) this.chat = this.chat.slice(-200);
     }
@@ -1262,6 +1321,8 @@ export class Workspace {
             plan: this.activePlan,
           }
         : null,
+      preparingModel: this.preparingModel,
+      stagingProgress: this.stagingProgress,
       healthy: this.healthy,
       healthMessage: this.healthMessage,
       baseURL: this.baseURL,

@@ -119,6 +119,15 @@ extension Workspace {
         var result=[Place("This Mac",folder:home.appending(path:"models"))]
         result += (tele?.mounts ?? []).map{Place("TDrive",folder:$0,tele:true)}
         result += volumes.filter{!$0.tele && $0.url.path != "/"}.map{Place($0.name,folder:$0.url)}
+        var known=Set(result.map(\.path))
+        for path in prefs.folders {
+            let folder=URL(fileURLWithPath:path,isDirectory:true).standardizedFileURL
+            var isDirectory:ObjCBool=false
+            guard FileManager.default.fileExists(atPath:folder.path,isDirectory:&isDirectory),isDirectory.boolValue,
+                known.insert(folder.resolvingSymlinksInPath().standardizedFileURL.path).inserted
+            else {continue}
+            result.append(Place(folder.lastPathComponent,folder:folder))
+        }
         for w in uniqueWorkers where !w.windows{if let h=hosts[w.id]{result.append(Place(w,info:h))}}
         return result
     }

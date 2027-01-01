@@ -1,10 +1,10 @@
 # ResourceBridge for Windows
 
-This is the Windows version of ResourceBridge 0.2.0. It keeps the same pages and features as the macOS app: Overview, RAM Cluster, SSH Connections, Storage, Downloads, Models, Inference, Integrations, Diagnostics and Settings.
+ResourceBridge 0.3.0 for Windows provides Overview, RAM Cluster, SSH Connections, Storage, Downloads, Models, Inference, Integrations, Diagnostics and Settings. Download the self-contained x64 executable or ZIP from the [v0.3.0 release](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.0).
 
 ## Run
 
-Double-click `ResourceBridge.exe`. It starts a local service on `http://127.0.0.1:47800` (or the next free port) and opens the UI in your default browser. The window title is `ResourceBridge`. Keep the console window open while you use the app.
+Run `ResourceBridge-0.3.0-windows-x64.exe` (or `ResourceBridge.exe` from the ZIP). It starts a local service on `http://127.0.0.1:47800` or the next free port and opens the UI in your default browser. Keep the console window open while you use the app. The executable includes its runtime; Bun and Node are not needed on the target PC.
 
 For a Linux SSH worker, put `ggml-rpc-server` in `~/llama.cpp/build/bin` or its `PATH` to use **Start RPC + tunnel**.
 
@@ -19,6 +19,8 @@ Settings are saved in `%APPDATA%\ResourceBridge\settings.json`. Download history
 - Devices are reported by llama.cpp. A CPU-only build lists `(none)` until an RPC worker is attached. Local CPU inference still works without any listed device.
 - Download destinations include this PC (`%USERPROFILE%\models`), drive roots, extra folders added in Models or Settings, and enabled Linux SSH workers. Use an added folder when a drive root is not writable.
 - Ollama pulls write layers directly into the selected Ollama store (`blobs` and `manifests`). No separate Ollama process is started.
+- GGUF models on mapped or UNC network drives are copied to `%LOCALAPPDATA%\ResourceBridge\Models` before llama.cpp starts. The first start includes this copy; later starts reuse the cache while source path, size and modification time match. Stop inference before clearing cached files.
+- Chat responses stream into the Inference page as llama.cpp generates them. This reduces the wait for the first visible text; generation throughput still depends on the selected model and llama.cpp devices.
 
 ## Build from source
 
@@ -26,7 +28,7 @@ Requires Bun 1.2 or newer.
 
 ```sh
 cd windows
-bun build src/server.ts --compile --target=bun-windows-x64 --outfile dist/ResourceBridge.exe
+bun run build
 ```
 
-The result is one self-contained executable. It does not need Bun or Node on the target PC.
+The result is `dist/ResourceBridge.exe`, a self-contained x64 executable that does not need Bun or Node on the target PC. Build prerequisites and macOS instructions are in [Docs/Setup.md](../Docs/Setup.md).

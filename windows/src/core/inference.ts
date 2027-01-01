@@ -288,7 +288,13 @@ export async function healthy(port: number): Promise<boolean> {
   return (await healthStatus(port)).ok;
 }
 
-export async function respond(port: number, prompt: string, limit: number): Promise<Reply> {
+export async function respond(
+  port: number,
+  prompt: string,
+  limit: number,
+  onText?: (delta: string) => void,
+  signal?: AbortSignal,
+): Promise<Reply> {
   if (!(port >= 1 && port <= 65535)) throw new Failure("Invalid API port.");
   const start = Date.now();
   let res: Response;
@@ -296,9 +302,9 @@ export async function respond(port: number, prompt: string, limit: number): Prom
     res = await fetch(`http://127.0.0.1:${port}/v1/responses`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input: prompt, model: "resourcebridge", max_output_tokens: limit }),
+      body: JSON.stringify({ input: prompt, model: "resourcebridge", max_output_tokens: limit, stream: true }),
       redirect: "error",
-      signal: AbortSignal.timeout(180000),
+      signal: signal ? AbortSignal.any([AbortSignal.timeout(180000), signal]) : AbortSignal.timeout(180000),
     });
   } catch (e: any) {
     throw new Failure(`No response from llama-server. ${e?.message ?? ""}`.trim());
@@ -306,25 +312,78 @@ export async function respond(port: number, prompt: string, limit: number): Prom
   if (res.status !== 200) {
     throw new Failure(`No generated tokens (HTTP ${res.status}). Check /v1/responses support and context length.`);
   }
-  let json: any;
+  if (!res.body) throw new Failure("The server returned no response stream.");
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  let event = "";
+  let data = "";
+  let text = "";
+  let input = 0;
+  let count = 0;
+  let completed = false;
+  const consume = () => {
+    if (!data) return;
+    const payload = data;
+    data = "";
+    const kindFromEvent = event;
+    event = "";
+    let json: any;
+    try {
+      json = JSON.parse(payload);
+    } catch {
+      throw new Failure("The server returned an unreadable streaming response.");
+    }
+    const kind = typeof json?.type === "string" ? json.type : kindFromEvent;
+    if (kind === "response.output_text.delta" && typeof json?.delta === "string") {
+      text += json.delta;
+      onText?.(json.delta);
+    } else if (kind === "response.completed") {
+      const usage = json?.response?.usage ?? {};
+      input = Number(usage.input_tokens) || 0;
+      count = Number(usage.output_tokens) || 0;
+      if (!text && Array.isArray(json?.response?.output)) {
+        text = json.response.output
+          .flatMap((o: any) => (Array.isArray(o?.content) ? o.content : []))
+          .map((c: any) => (typeof c?.text === "string" ? c.text : ""))
+          .join("");
+      }
+      completed = true;
+    } else if (kind === "response.failed" || kind === "error") {
+      throw new Failure("The model could not complete the response. Check context length and server events.");
+    }
+  };
+  const line = (value: string) => {
+    if (!value) consume();
+    else if (value.startsWith("event:")) event = value.slice(6).trim();
+    else if (value.startsWith("data:")) data += (data ? "\n" : "") + value.slice(5).trimStart();
+  };
   try {
-    json = await res.json();
-  } catch {
-    throw new Failure("The server returned an unreadable response.");
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      pending += decoder.decode(value, { stream: true });
+      let end: number;
+      while ((end = pending.indexOf("\n")) >= 0) {
+        let current = pending.slice(0, end);
+        pending = pending.slice(end + 1);
+        if (current.endsWith("\r")) current = current.slice(0, -1);
+        line(current);
+      }
+    }
+    pending += decoder.decode();
+    if (pending) line(pending.endsWith("\r") ? pending.slice(0, -1) : pending);
+    consume();
+  } finally {
+    reader.releaseLock();
   }
-  const count = Number(json?.usage?.output_tokens);
-  const output: any[] = Array.isArray(json?.output) ? json.output : [];
-  if (!(count > 0) || output.length === 0) {
+  if (!completed || !(count > 0)) {
     throw new Failure("No generated tokens. Check /v1/responses support and context length.");
   }
-  const text = output
-    .flatMap((o) => (Array.isArray(o?.content) ? o.content : []))
-    .map((c) => (typeof c?.text === "string" ? c.text : ""))
-    .join("");
   if (!text) throw new Failure("The server returned no visible text. Increase the token limit or try a different model.");
   return {
     text,
-    input: Number(json?.usage?.input_tokens) || 0,
+    input,
     output: count,
     seconds: (Date.now() - start) / 1000,
   };

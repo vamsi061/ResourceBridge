@@ -83,8 +83,7 @@ public struct Plan: Codable {
         else { throw Failure("Check model path, context (128–1048576), layer count and endpoint port.") }
         var args = try Device.rpcArguments(ports)
         if !ports.isEmpty {
-            guard devices.contains(where: { !$0.remote }),
-                ports.allSatisfy({ n in devices.contains { $0.remote && $0.label == "127.0.0.1:\(n)" } }),
+            guard ports.allSatisfy({ n in devices.contains { $0.remote && $0.label == "127.0.0.1:\(n)" } }),
                 layers > 0
             else { throw Failure("Verify all RPC devices and enable at least one offloaded layer.") }
         }

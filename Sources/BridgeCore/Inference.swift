@@ -75,7 +75,9 @@ public struct Reply {
 }
 public protocol InferenceBackend {
     func healthy(port: Int) async -> Bool
-    func respond(port: Int, prompt: String, limit: Int) async throws -> Reply
+    func respond(
+        port: Int, prompt: String, limit: Int, onText: (@Sendable (String) -> Void)?
+    ) async throws -> Reply
 }
 private final class LocalOnly: NSObject, URLSessionTaskDelegate {
     func urlSession(
@@ -99,7 +101,9 @@ public struct LocalServer: InferenceBackend {
         else { return false }
         return obj["status"] as? String == "ok"
     }
-    public func respond(port: Int, prompt: String, limit: Int) async throws -> Reply {
+    public func respond(
+        port: Int, prompt: String, limit: Int, onText: (@Sendable (String) -> Void)? = nil
+    ) async throws -> Reply {
         guard (1...65535).contains(port), let url = URL(string: "http://127.0.0.1:\(port)/v1/responses") else {
             throw Failure("Invalid API port.")
         }
@@ -107,26 +111,63 @@ public struct LocalServer: InferenceBackend {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "input": prompt, "model": "resourcebridge", "max_output_tokens": limit,
+            "input": prompt, "model": "resourcebridge", "max_output_tokens": limit, "stream": true,
         ])
         let start = Date()
-        let (data, response) = try await Self.session.data(for: request)
+        let (bytes, response) = try await Self.session.bytes(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200, let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let usage = json["usage"] as? [String: Any], let count = usage["output_tokens"] as? Int, count > 0,
-            let output = json["output"] as? [[String: Any]]
-        else {
+        guard code == 200 else {
             throw Failure("No generated tokens (HTTP \(code)). Check /v1/responses support and context length.")
         }
-        let text = output.flatMap { ($0["content"] as? [[String: Any]]) ?? [] }.compactMap {
-            $0["text"] as? String
-        }.joined()
+        var event = ""
+        var data = ""
+        var text = ""
+        var input = 0
+        var count = 0
+        var completed = false
+        func consume() throws {
+            guard !data.isEmpty else { return }
+            defer { data = ""; event = "" }
+            guard let payload = data.data(using: .utf8),
+                let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
+            else { throw Failure("The server returned an unreadable streaming response.") }
+            let kind = (json["type"] as? String) ?? event
+            if kind == "response.output_text.delta", let delta = json["delta"] as? String {
+                text += delta
+                onText?(delta)
+            } else if kind == "response.completed", let response = json["response"] as? [String: Any] {
+                let usage = response["usage"] as? [String: Any] ?? [:]
+                input = usage["input_tokens"] as? Int ?? 0
+                count = usage["output_tokens"] as? Int ?? 0
+                if text.isEmpty, let output = response["output"] as? [[String: Any]] {
+                    text = output.flatMap { ($0["content"] as? [[String: Any]]) ?? [] }
+                        .compactMap { $0["text"] as? String }.joined()
+                }
+                completed = true
+            } else if kind == "response.failed" || kind == "error" {
+                throw Failure("The model could not complete the response. Check context length and server events.")
+            }
+        }
+        for try await line in bytes.lines {
+            if line.isEmpty {
+                try consume()
+            } else if line.hasPrefix("event:") {
+                event = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("data:") {
+                if !data.isEmpty { data += "\n" }
+                data += String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        try consume()
+        guard completed, count > 0 else {
+            throw Failure("No generated tokens. Check /v1/responses support and context length.")
+        }
         guard !text.isEmpty else {
             throw Failure(
                 "The server returned no visible text. Increase the token limit or try a different model.")
         }
         return Reply(
-            text: text, input: usage["input_tokens"] as? Int ?? 0, output: count,
+            text: text, input: input, output: count,
             seconds: Date().timeIntervalSince(start))
     }
 }

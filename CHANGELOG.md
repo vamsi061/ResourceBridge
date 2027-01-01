@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- Windows x64 release packaging and platform-specific setup instructions.
+- Automatic local caching for models on mounted and network storage before llama.cpp opens model files. Split GGUF shards are staged together, with progress and cancellation.
+- Streaming output in the inference chat on macOS and Windows.
+- Model selection directly on the Inference page; choosing a model starts the server.
+
+### Improved
+
+- Reduced model startup delays caused by repeatedly reading weights through network and WebDAV mounts by reusing a local cache when the source metadata matches.
+- Showed local model preparation progress before server loading on both platforms.
+- Updated Windows network-drive model locations and cross-platform release documentation.
+
+The local cache improves model loading from mounted or network storage. It does not change llama.cpp generation throughput, which depends on model size and available compute devices.
+
 ## 0.2.0
 
 ### Added

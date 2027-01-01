@@ -1,25 +1,37 @@
 # Setup
 
-## Install v0.2.0
+## macOS
 
-Choose the arm64 DMG or ZIP from the [v0.2.0 release page](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.2.0). Compare the downloaded file’s SHA-256 with `SHA256SUMS.txt`. From the directory containing the download, run `shasum -a 256 ResourceBridge-0.2.0-arm64.dmg`. Open the disk image and drag the app to Applications. The archive is an alternative to the disk image.
+Download the arm64 DMG or ZIP from the [v0.3.0 release](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.0). Compare the download with `SHA256SUMS.txt`; for example, run `shasum -a 256 ResourceBridge-0.3.0-arm64.dmg`. Open the disk image and drag the app to Applications. The archive is an alternative to the disk image.
 
 This build carries an ad hoc signature. It has no Developer ID or notarization ticket. If macOS blocks it, review the source and build locally. Keep Gatekeeper enabled.
 
-## Build from source
+### Build from source
 
 Install Apple’s command line developer tools or Xcode with a current macOS SDK and Swift 6. The package uses Swift 5 language mode. No third-party Swift packages are required.
 
 ```sh
 git clone https://github.com/vamsi061/ResourceBridge.git
 cd ResourceBridge
-git checkout v0.2.0
-Scripts/test.sh
+git checkout v0.3.0
 Scripts/build-app.sh
 open dist/ResourceBridge.app
 ```
 
 The build script compiles a small server adapter and a native icon, constructs an app bundle and verifies its local signature. Use `Scripts/build-app.sh debug` for a debug app. Running the Swift package directly omits the bundle adapter and icon.
+
+## Windows
+
+Download `ResourceBridge-0.3.0-windows-x64.exe` or its ZIP from the [v0.3.0 release](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.0). Verify the SHA-256 in PowerShell with `Get-FileHash .\ResourceBridge-0.3.0-windows-x64.exe -Algorithm SHA256`. Run the executable; it starts the local service and opens the UI in your default browser. Keep its console window open while using the app. The release is a standalone x64 executable and does not require Bun or Node.
+
+To build from source, install Bun 1.2 or newer, then run:
+
+```powershell
+cd windows
+bun run build
+```
+
+The executable is written to `windows\dist\ResourceBridge.exe`. Windows OpenSSH must be installed for SSH workers. Verify each host key in a terminal before connecting through the app.
 
 ## Connect a worker
 
@@ -37,17 +49,21 @@ Select workers to make a cluster and save the selection under a name. Loading a 
 
 ## llama.cpp and models
 
-Settings checks `~/llama.cpp/build/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. You can explicitly choose another trusted binary folder. A standalone `llama-server` is preferred. The bundled helper can run a compatible `libllama-server-impl.dylib` using its C++ entry point when the executable is missing. Use a matching standalone server if your ABI differs.
+On macOS, Settings checks `~/llama.cpp/build/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. On Windows, it checks `%USERPROFILE%\llama.cpp\build\bin`, `C:\llama.cpp\build\bin` and `PATH`. You can explicitly choose another trusted binary folder. A standalone `llama-server` or `llama-server.exe` is preferred. The macOS bundled helper can run a compatible `libllama-server-impl.dylib` when the executable is missing. Use a matching standalone server if your ABI differs.
 
-Models scans standard local folders, Ollama manifests and mounted TDrive storage. Add extra directories with the native folder picker. Scan SSH to list files under the worker’s models directory. To run remote weights, make them readable through a mounted path or copy them locally. RPC transports computation and tensors, not arbitrary remote paths.
+Models scans standard local folders, Ollama manifests and mounted storage. On macOS this includes TDrive. On Windows it includes local, mapped and UNC network folders. Add extra directories with the folder picker. Scan SSH to list files under the worker’s models directory. To run remote weights, make them readable through a mounted path or copy them locally. RPC transports computation and tensors, not arbitrary remote paths.
 
-Choose a model and start the server on a free loopback port. Start with a modest context. Test with **Benchmark**, then review the filtered server events, context use and buffer allocations. Only a successful response with reported model buffers on each selected device qualifies as verified. The prompt tester sends independent requests. Stop the server before changing devices.
+Choose a model and start the server on a free loopback port. The Inference model picker starts the server when you choose a model. Start with a modest context. Test with **Benchmark**, then review the filtered server events, context use and buffer allocations. Only a successful response with reported model buffers on each selected device qualifies as verified. The prompt tester streams output from independent requests. Stop the server before changing devices.
+
+Models on mounted or network storage are copied to a local cache before llama.cpp starts: `~/Library/Caches/ResourceBridge/Models` on macOS and `%LOCALAPPDATA%\ResourceBridge\Models` on Windows. The first start includes the copy; subsequent starts can reuse it while the source path, size and modification time match. Leave enough local free space for the model plus the reserve shown by ResourceBridge. Stop inference before removing cached files.
 
 ## TDrive integration
 
 Open TDrive, mount the provider and refresh Storage. ResourceBridge checks the actual filesystem beneath `~/Library/Caches/TDrive/mounts/mount-*/Mac`. An empty directory left by a previous mount is insufficient. The checker examines `~/.ollama-tdrive/models/blobs`. A proposed target must be an existing readable `Mac/ollama/models/blobs` directory.
 
 Pause Ollama activity before changing links. Review the current and proposed destinations. Confirmation rechecks the filesystem and symlink, exchanges the links atomically and verifies the result. The old link remains next to the current one as `.blobs-backup-<UUID>`. Keep this backup until you have verified your models. No weights move. If the target changes, refresh and review again.
+
+The TDrive link repair is macOS-specific. On Windows, add the TDrive or other network folder in Models; ResourceBridge stages model weights locally before starting llama.cpp.
 
 ## Download models
 

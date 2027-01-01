@@ -284,7 +284,7 @@ struct PreferencesView: View {
             Button("Add folder…") { state.addFolder() }.disabled(state.scanning)
         }
         Hint(
-            "ResourceBridge 0.2.0 • Profiles and preferences stay on this Mac. SSH credentials remain with OpenSSH."
+            "ResourceBridge 0.3.0 • Profiles and preferences stay on this Mac. SSH credentials remain with OpenSSH."
         )
     }
 }

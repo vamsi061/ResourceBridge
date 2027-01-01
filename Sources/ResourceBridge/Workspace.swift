@@ -1,6 +1,19 @@
 import BridgeCore
 import SwiftUI
 
+private final class ModelProgressThrottle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = 0.0
+
+    func shouldReport(_ value: Double) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard value >= last + 0.01 || value >= 1 else { return false }
+        last = value
+        return true
+    }
+}
+
 struct Preferences: Codable {
     var workers: [Worker] = []
     var plan = Plan()
@@ -119,6 +132,13 @@ struct Preferences: Codable {
                 try? await Task.sleep(for: .seconds(2))
                 guard tunnels[w.id] === child else { return }
                 ports[w.id] = port
+                discover()
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(7))
+                guard tunnels[w.id] === child, ports[w.id] == port,
+                    !rpcDevices.contains(where: { $0.label == "127.0.0.1:\(port)" })
+                else { return }
                 discover()
             }
             Task {
@@ -324,7 +344,16 @@ struct Preferences: Codable {
         }
     }
 
+    func selectModelAndStart(_ id: String) {
+        guard let model = models.first(where: { $0.id == id }), model.problem == nil, !model.remote else { return }
+        selected = model
+        startServer()
+    }
+
     var session: Child?
+    var preparingModel = false
+    var stagingProgress = 0.0
+    var preparationTask: Task<Void, Never>?
     var activePlan = Plan()
     var activeDevices = [Device]()
     var activeName = ""
@@ -335,6 +364,7 @@ struct Preferences: Codable {
     var reply: Reply?
     var sending = false
     var chatTask: Task<Void, Never>?
+    var streamingReplyID: UUID?
     var api: any InferenceBackend = LocalServer()
     var sessionText: String {
         session == nil ? "No active session" : healthy ? "1 active session" : "Starting or unavailable"
@@ -344,54 +374,115 @@ struct Preferences: Codable {
     var baseURL: String { "http://127.0.0.1:\(endpointPort)/v1" }
     func startServer() {
         do {
-            guard session == nil, let model = selected, model.problem == nil, !model.remote,
+            guard session == nil, !preparingModel, let model = selected, model.problem == nil, !model.remote,
                 FileManager.default.isReadableFile(atPath: model.path)
             else { throw Failure("Choose a readable model in Models.") }
             if !selectedPorts.isEmpty && !deviceError.isEmpty { throw Failure(deviceError) }
             if model.staging && model.bytes + 256 * MiB > (sample.diskFree ?? 0) {
                 throw Failure("Insufficient local staging space for network weights.")
             }
-            guard var job = tools.serverJob else {
+            guard tools.serverJob != nil else {
                 throw Failure("llama-server not found. Select a compatible build in Settings.")
             }
             _ = try Loopback.available(prefs.plan.port)
-            job.arguments += try prefs.plan.arguments(path: model.path, ports: selectedPorts, devices: devices)
-            let child = Child()
-            if !selectedPorts.isEmpty && reading.slices.filter(\.remote).count != rpcDevices.count {throw Failure("A worker is stale or duplicated. Refresh RAM Cluster first.")}
-            sessionMemory=reading;before=reading.total;after=nil;peak=nil;resident=nil
-            began=Date();stopped=nil;sessionError=nil
-            session = child
-            serverStarted = Date()
-            metrics = Metrics()
-            chat = []
-            reply = nil
-            healthy = false
-            notice = ""
-            activePlan = prefs.plan
-            activeDevices = devices
-            activeName = model.name
-            Task {
-                do {
-                    _ = try await child.launch(
-                        job,
-                        stream: { [weak self = self] part in
-                            Task { @MainActor in if self?.session === child { self?.metrics.accept(part) } }
-                        })
-                } catch { if session === child { notice = error.localizedDescription;sessionError=notice } }
-                if session === child { stopServer() }
-            }
-            Task {
-                while session === child {
-                    let ready = await api.healthy(port: activePlan.port)
-                    guard session === child else { return }
-                    healthy = ready
-                    if ready && after==nil {after=remainingNow}
-                    try? await Task.sleep(for: .seconds(ready ? 5 : 2))
+            if model.staging {
+                preparingModel = true
+                stagingProgress = 0
+                activeName = model.name
+                notice = "Copying model to the local cache…"
+                let modelID = model.id
+                let path = model.path
+                let bytes = model.bytes
+                let progress = ModelProgressThrottle()
+                preparationTask = Task.detached(priority: .userInitiated) { [weak self] in
+                    do {
+                        let cachedPath = try ModelCache.prepare(path: path, expectedBytes: bytes) { fraction in
+                            guard progress.shouldReport(fraction) else { return }
+                            Task { @MainActor [weak self] in
+                                guard self?.preparingModel == true else { return }
+                                self?.stagingProgress = fraction
+                            }
+                        }
+                        try Task.checkCancellation()
+                        await MainActor.run {
+                            guard let self, self.preparingModel else { return }
+                            self.preparationTask = nil
+                            self.preparingModel = false
+                            self.stagingProgress = 1
+                            do { try self.launchServer(modelID: modelID, modelPath: cachedPath) }
+                            catch { self.notice = error.localizedDescription }
+                        }
+                    } catch {
+                        await MainActor.run {
+                            guard let self, self.preparingModel else { return }
+                            self.preparationTask = nil
+                            self.preparingModel = false
+                            self.stagingProgress = 0
+                            if !(error is CancellationError) { self.notice = error.localizedDescription }
+                        }
+                    }
                 }
+                return
             }
+            try launchServer(modelID: model.id, modelPath: model.path)
         } catch { notice = error.localizedDescription }
     }
+    private func launchServer(modelID: String, modelPath: String) throws {
+        guard session == nil, let model = selected, model.id == modelID else {
+            throw Failure("The selected model changed during preparation. Select it again and start the server.")
+        }
+        guard var job = tools.serverJob else {
+            throw Failure("llama-server not found. Select a compatible build in Settings.")
+        }
+        _ = try Loopback.available(prefs.plan.port)
+        job.arguments += try prefs.plan.arguments(path: modelPath, ports: selectedPorts, devices: devices)
+        let child = Child()
+        if !selectedPorts.isEmpty && reading.slices.filter(\.remote).count != rpcDevices.count {
+            throw Failure("A worker is stale or duplicated. Refresh RAM Cluster first.")
+        }
+        sessionMemory = reading
+        before = reading.total
+        after = nil
+        peak = nil
+        resident = nil
+        began = Date()
+        stopped = nil
+        sessionError = nil
+        session = child
+        serverStarted = Date()
+        metrics = Metrics()
+        chat = []
+        reply = nil
+        healthy = false
+        notice = ""
+        activePlan = prefs.plan
+        activeDevices = devices
+        activeName = model.name
+        Task {
+            do {
+                _ = try await child.launch(
+                    job,
+                    stream: { [weak self = self] part in
+                        Task { @MainActor in if self?.session === child { self?.metrics.accept(part) } }
+                    })
+            } catch { if session === child { notice = error.localizedDescription; sessionError = notice } }
+            if session === child { stopServer() }
+        }
+        Task {
+            while session === child {
+                let ready = await api.healthy(port: activePlan.port)
+                guard session === child else { return }
+                healthy = ready
+                if ready && after == nil { after = remainingNow }
+                try? await Task.sleep(for: .seconds(ready ? 5 : 2))
+            }
+        }
+    }
     func stopServer() {
+        preparationTask?.cancel()
+        preparationTask = nil
+        preparingModel = false
+        stagingProgress = 0
         if session != nil {stopped=Date();sampleProcess()}
         session?.stop()
         session = nil
@@ -399,20 +490,40 @@ struct Preferences: Codable {
         healthy = false
         chatTask?.cancel()
         chatTask = nil
+        streamingReplyID = nil
         sending = false
     }
     func send(_ prompt: String, benchmark: Bool = false) {
         guard !sending, let child = session, healthy else { return }
         sending = true
         chat.append("You  ·  " + prompt)
+        let streamID = UUID()
+        streamingReplyID = streamID
+        chat.append("Model  ·  ")
         chatTask = Task {
             do {
-                let r = try await api.respond(port: activePlan.port, prompt: prompt, limit: benchmark ? 16 : 128)
+                let onText: @Sendable (String) -> Void = { [weak self] delta in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.streamingReplyID == streamID, let last = self.chat.indices.last,
+                            self.chat[last].hasPrefix("Model  ·  ")
+                        else { return }
+                        self.chat[last] += delta
+                    }
+                }
+                let r = try await api.respond(
+                    port: activePlan.port, prompt: prompt, limit: benchmark ? 16 : 128, onText: onText)
                 guard session === child else { return }
                 sessionError=nil
                 reply = r
-                chat.append("Model  ·  " + r.text)
-            } catch { if session === child { notice = error.localizedDescription;sessionError=notice } }
+                streamingReplyID = nil
+                if let last = chat.indices.last { chat[last] = "Model  ·  " + r.text }
+            } catch {
+                if session === child {
+                    streamingReplyID = nil
+                    notice = error.localizedDescription
+                    sessionError = notice
+                }
+            }
             if session === child { sending = false }
         }
     }

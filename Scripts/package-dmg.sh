@@ -7,7 +7,7 @@ stage=$(mktemp -d "$PWD/.build/dmg.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/ResourceBridge.app"
 ln -s /Applications "$stage/Applications"
-name="ResourceBridge-0.2.0-$(uname -m)"
+name="ResourceBridge-0.3.0-$(uname -m)"
 hdiutil create -volname ResourceBridge -srcfolder "$stage" -format UDZO -ov "dist/$name.dmg"
 hdiutil verify "dist/$name.dmg"
 ditto -c -k --keepParent "$app" "dist/$name.zip"
