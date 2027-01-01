@@ -2,7 +2,7 @@
 
 ## macOS
 
-Download the arm64 DMG or ZIP from the [v0.3.0 release](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.0). Compare the download with `SHA256SUMS.txt`; for example, run `shasum -a 256 ResourceBridge-0.3.0-arm64.dmg`. Open the disk image and drag the app to Applications. The archive is an alternative to the disk image.
+Download the arm64 DMG or ZIP from the [v0.3.1 release](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.1). Compare the download with `SHA256SUMS.txt`; for example, run `shasum -a 256 ResourceBridge-0.3.1-arm64.dmg`. Open the disk image and drag the app to Applications. The archive is an alternative to the disk image.
 
 This build carries an ad hoc signature. It has no Developer ID or notarization ticket. If macOS blocks it, review the source and build locally. Keep Gatekeeper enabled.
 
@@ -13,7 +13,7 @@ Install Apple’s command line developer tools or Xcode with a current macOS SDK
 ```sh
 git clone https://github.com/vamsi061/ResourceBridge.git
 cd ResourceBridge
-git checkout v0.3.0
+git checkout v0.3.1
 Scripts/build-app.sh
 open dist/ResourceBridge.app
 ```
@@ -22,7 +22,7 @@ The build script compiles a small server adapter and a native icon, constructs a
 
 ## Windows
 
-Download `ResourceBridge-0.3.0-windows-x64.exe` or its ZIP from the [v0.3.0 release](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.0). Verify the SHA-256 in PowerShell with `Get-FileHash .\ResourceBridge-0.3.0-windows-x64.exe -Algorithm SHA256`. Run the executable; it starts the local service and opens the UI in your default browser. Keep its console window open while using the app. The release is a standalone x64 executable and does not require Bun or Node.
+Download `ResourceBridge-0.3.1-windows-x64.exe` or its ZIP from the [v0.3.1 release](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.1). Verify the SHA-256 in PowerShell with `Get-FileHash .\ResourceBridge-0.3.1-windows-x64.exe -Algorithm SHA256`. Run the executable; it starts the local service and opens the UI in your default browser. Keep its console window open while using the app. The release is a standalone x64 executable and does not require Bun or Node.
 
 To build from source, install Bun 1.2 or newer, then run:
 

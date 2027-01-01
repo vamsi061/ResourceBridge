@@ -1,10 +1,10 @@
 # ResourceBridge for Windows
 
-ResourceBridge 0.3.0 for Windows provides Overview, RAM Cluster, SSH Connections, Storage, Downloads, Models, Inference, Integrations, Diagnostics and Settings. Download the self-contained x64 executable or ZIP from the [v0.3.0 release](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.0).
+ResourceBridge 0.3.1 for Windows provides Overview, RAM Cluster, SSH Connections, Storage, Downloads, Models, Inference, Integrations, Diagnostics and Settings. Download the self-contained x64 executable or ZIP from the [v0.3.1 release](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.1).
 
 ## Run
 
-Run `ResourceBridge-0.3.0-windows-x64.exe` (or `ResourceBridge.exe` from the ZIP). It starts a local service on `http://127.0.0.1:47800` or the next free port and opens the UI in your default browser. Keep the console window open while you use the app. The executable includes its runtime; Bun and Node are not needed on the target PC.
+Run `ResourceBridge-0.3.1-windows-x64.exe` (or `ResourceBridge.exe` from the ZIP). It starts a local service on `http://127.0.0.1:47800` or the next free port and opens the UI in your default browser. Keep the console window open while you use the app. The executable includes its runtime; Bun and Node are not needed on the target PC.
 
 For a Linux SSH worker, put `ggml-rpc-server` in `~/llama.cpp/build/bin` or its `PATH` to use **Start RPC + tunnel**.
 

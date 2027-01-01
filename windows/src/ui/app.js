@@ -548,7 +548,7 @@ function pageSettings() {
       ${S.prefs.folders.length ? S.prefs.folders.map((p) => `<div class="row" style="padding:2px 0"><span class="mono">${esc(p)}</span><span class="spacer"></span><button class="small" onclick="App.removeFolder(${esc(JSON.stringify(p))})">Stop indexing</button></div>`).join("") : `<div class="hint">No extra folders.</div>`}
       <div class="row" style="margin-top:8px"><input data-keep="settings_folder" placeholder="Folder path, e.g. D:\\Models" style="flex:1" value=""><button onclick="App.addFolderFrom('settings_folder')">Add folder</button></div>
       <div class="hint" style="margin-top:8px">Scans ~\\models, ~\\colibri-models, ~\\llama.cpp\\models, the llama.cpp cache and Ollama manifests.</div>`, "", "▣")}
-    ${panel("About", `<div class="hint">ResourceBridge for Windows 0.3.0 • Profiles and preferences stay on this PC in %APPDATA%\\ResourceBridge. SSH credentials remain with OpenSSH.</div>`)}`;
+    ${panel("About", `<div class="hint">ResourceBridge for Windows 0.3.1 • Profiles and preferences stay on this PC in %APPDATA%\\ResourceBridge. SSH credentials remain with OpenSSH.</div>`)}`;
 }
 
 // ---------- Modals ----------

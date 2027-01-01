@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Fixed
+
+- Fixed streamed chat responses failing when the server sends the `[DONE]` event terminator. Both macOS and Windows now ignore SSE comments and the terminator while preserving streamed text and completion usage.
+
 ## 0.3.0
 
 ### Added

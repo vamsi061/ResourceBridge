@@ -1,3 +1,18 @@
+# Verification for v0.3.1
+
+## Checks
+
+- `swift test`: 38 tests passed, including streamed text, completion usage and the `[DONE]` terminator.
+- `cd windows && bun test`: 2 tests passed with 14 assertions, including streamed text and the `[DONE]` terminator.
+- The Windows x64 standalone executable compiled successfully with Bun.
+- Live model chat was not available for this check: the local inference process did not answer its `/health` request. The stream parser was tested with representative SSE events; this is not an end-to-end model run.
+
+## Changes in this release
+
+Both chat clients now handle SSE control markers and comments without trying to parse them as JSON. Text deltas and completed response usage continue to populate the chat and token counts.
+
+The fix addresses a response parsing error. It does not claim a change to model loading time or token generation speed.
+
 # Verification for v0.3.0
 
 ## Build and package checks

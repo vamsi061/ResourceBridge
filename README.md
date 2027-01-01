@@ -4,7 +4,7 @@ A cross-platform resource dashboard for macOS and Windows, SSH workers, mounted 
 
 [macOS](Docs/Setup.md#macos) and [Windows](Docs/Setup.md#windows) releases are available. The Windows app runs as one self-contained executable.
 
-[Download ResourceBridge 0.3.0](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.0) · [Changelog](CHANGELOG.md) · [Setup](Docs/Setup.md) · [Architecture](Docs/Architecture.md) · [Test results](Docs/Verification.md) · [Security](SECURITY.md)
+[Download ResourceBridge 0.3.1](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.1) · [Changelog](CHANGELOG.md) · [Setup](Docs/Setup.md) · [Architecture](Docs/Architecture.md) · [Test results](Docs/Verification.md) · [Security](SECURITY.md)
 
 ![Live memory readings and a connected Linux worker in ResourceBridge](Docs/Images/overview.png)
 
@@ -25,7 +25,7 @@ Metal shares unified memory. RPC and SSH readings can describe the same hardware
 
 ## Try it
 
-1. Download the macOS arm64 DMG or ZIP, or the Windows x64 executable or ZIP from the [v0.3.0 release](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.0). Compare the download with `SHA256SUMS.txt`. The macOS app is ad hoc signed and has no Apple notarization. See [platform setup](Docs/Setup.md).
+1. Download the macOS arm64 DMG or ZIP, or the Windows x64 executable or ZIP from the [v0.3.1 release](https://github.com/vamsi061/ResourceBridge/releases/tag/v0.3.1). Compare the download with `SHA256SUMS.txt`. The macOS app is ad hoc signed and has no Apple notarization. See [platform setup](Docs/Setup.md).
 2. Open **RAM Cluster**. Verify an existing trusted loopback tunnel or add a worker in **SSH Connections**.
 3. Open **Models** and add a folder of GGUF weights. Review the estimate and select **Use for inference**.
 4. Start the local server and run **Benchmark**. Check the allocation rows and verification status before relying on remote compute.

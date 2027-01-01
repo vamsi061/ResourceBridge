@@ -73,6 +73,61 @@ public struct Metrics {
 public struct Reply {
     public let text: String, input: Int, output: Int, seconds: Double
 }
+
+struct ResponsesEventStream {
+    private var event = ""
+    private var data = ""
+    private(set) var text = ""
+    private(set) var input = 0
+    private(set) var output = 0
+    private(set) var completed = false
+
+    mutating func accept(_ line: String) throws -> String? {
+        if line.isEmpty { return try consume() }
+        if line.hasPrefix(":") { return nil }
+        if line.hasPrefix("event:") {
+            event = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+        } else if line.hasPrefix("data:") {
+            if !data.isEmpty { data += "\n" }
+            var value = String(line.dropFirst(5))
+            if value.first == " " { value.removeFirst() }
+            data += value
+        }
+        return nil
+    }
+
+    mutating func finish() throws -> String? { try consume() }
+
+    private mutating func consume() throws -> String? {
+        guard !data.isEmpty else { event = ""; return nil }
+        let payload = data
+        data = ""
+        defer { event = "" }
+        // [DONE] is an SSE control marker used by OpenAI-compatible servers, not JSON.
+        if payload == "[DONE]" { return nil }
+        guard let bytes = payload.data(using: .utf8),
+            let json = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+        else { throw Failure("The server returned an unreadable streaming response.") }
+        let kind = (json["type"] as? String) ?? event
+        if kind == "response.output_text.delta", let delta = json["delta"] as? String {
+            text += delta
+            return delta
+        } else if kind == "response.completed", let response = json["response"] as? [String: Any] {
+            let usage = response["usage"] as? [String: Any] ?? [:]
+            input = usage["input_tokens"] as? Int ?? 0
+            output = usage["output_tokens"] as? Int ?? 0
+            if text.isEmpty, let items = response["output"] as? [[String: Any]] {
+                text = items.flatMap { ($0["content"] as? [[String: Any]]) ?? [] }
+                    .compactMap { $0["text"] as? String }.joined()
+            }
+            completed = true
+        } else if kind == "response.failed" || kind == "error" {
+            throw Failure("The model could not complete the response. Check context length and server events.")
+        }
+        return nil
+    }
+}
+
 public protocol InferenceBackend {
     func healthy(port: Int) async -> Bool
     func respond(
@@ -119,55 +174,20 @@ public struct LocalServer: InferenceBackend {
         guard code == 200 else {
             throw Failure("No generated tokens (HTTP \(code)). Check /v1/responses support and context length.")
         }
-        var event = ""
-        var data = ""
-        var text = ""
-        var input = 0
-        var count = 0
-        var completed = false
-        func consume() throws {
-            guard !data.isEmpty else { return }
-            defer { data = ""; event = "" }
-            guard let payload = data.data(using: .utf8),
-                let json = try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
-            else { throw Failure("The server returned an unreadable streaming response.") }
-            let kind = (json["type"] as? String) ?? event
-            if kind == "response.output_text.delta", let delta = json["delta"] as? String {
-                text += delta
-                onText?(delta)
-            } else if kind == "response.completed", let response = json["response"] as? [String: Any] {
-                let usage = response["usage"] as? [String: Any] ?? [:]
-                input = usage["input_tokens"] as? Int ?? 0
-                count = usage["output_tokens"] as? Int ?? 0
-                if text.isEmpty, let output = response["output"] as? [[String: Any]] {
-                    text = output.flatMap { ($0["content"] as? [[String: Any]]) ?? [] }
-                        .compactMap { $0["text"] as? String }.joined()
-                }
-                completed = true
-            } else if kind == "response.failed" || kind == "error" {
-                throw Failure("The model could not complete the response. Check context length and server events.")
-            }
-        }
+        var stream = ResponsesEventStream()
         for try await line in bytes.lines {
-            if line.isEmpty {
-                try consume()
-            } else if line.hasPrefix("event:") {
-                event = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
-            } else if line.hasPrefix("data:") {
-                if !data.isEmpty { data += "\n" }
-                data += String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-            }
+            if let delta = try stream.accept(line) { onText?(delta) }
         }
-        try consume()
-        guard completed, count > 0 else {
+        if let delta = try stream.finish() { onText?(delta) }
+        guard stream.completed, stream.output > 0 else {
             throw Failure("No generated tokens. Check /v1/responses support and context length.")
         }
-        guard !text.isEmpty else {
+        guard !stream.text.isEmpty else {
             throw Failure(
                 "The server returned no visible text. Increase the token limit or try a different model.")
         }
         return Reply(
-            text: text, input: input, output: count,
+            text: stream.text, input: stream.input, output: stream.output,
             seconds: Date().timeIntervalSince(start))
     }
 }

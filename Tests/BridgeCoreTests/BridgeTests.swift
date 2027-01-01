@@ -17,6 +17,29 @@ private let devices = Device.parse(
      RPC0: 127.0.0.1:50053 (8032 MiB, 8032 MiB free)
     """)
 
+@Test func responsesStreamAcceptsTextAndDoneMarker() throws {
+    var stream = ResponsesEventStream()
+    #expect(try stream.accept(": keep-alive") == nil)
+    #expect(try stream.accept("event: response.output_text.delta") == nil)
+    #expect(try stream.accept("data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hello\"}") == nil)
+    #expect(try stream.accept("") == "Hello")
+    #expect(try stream.accept("event: response.completed") == nil)
+    #expect(try stream.accept("data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}") == nil)
+    #expect(try stream.accept("") == nil)
+    #expect(try stream.accept("data: [DONE]") == nil)
+    #expect(try stream.accept("") == nil)
+    #expect(stream.text == "Hello")
+    #expect(stream.input == 1 && stream.output == 1 && stream.completed)
+}
+
+@Test func responsesStreamRejectsMalformedEventData() {
+    var stream = ResponsesEventStream()
+    #expect(throws: Failure.self) {
+        _ = try stream.accept("data: {not-json}")
+        _ = try stream.accept("")
+    }
+}
+
 @Test func parseCommand() throws {
     let w = try Worker.parse("ssh -p 2222 user@worker.example")
     #expect(w.user == "user" && w.host == "worker.example" && w.port == 2222)

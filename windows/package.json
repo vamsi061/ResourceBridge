@@ -1,10 +1,11 @@
 {
   "name": "resourcebridge-windows",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "ResourceBridge for Windows: local monitoring, SSH workers, models, llama.cpp inference and downloads.",
   "scripts": {
     "start": "bun run src/server.ts",
+    "test": "bun test",
     "build": "bun build src/server.ts --compile --target=bun-windows-x64 --outfile dist/ResourceBridge.exe"
   }
 }
