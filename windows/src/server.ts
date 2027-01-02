@@ -25,6 +25,9 @@ async function handleAction(type: string, p: any): Promise<any> {
     case "saveWorker":
       ws.saveWorker(need(p.worker, "Missing worker."));
       return {};
+    case "connectWorker":
+      ws.connect(p);
+      return {};
     case "removeWorker":
       ws.removeWorker(String(p.id));
       return {};
@@ -33,6 +36,9 @@ async function handleAction(type: string, p: any): Promise<any> {
       return {};
     case "probe":
       ws.probe(String(p.id));
+      return {};
+    case "testSpeed":
+      await ws.testLink(String(p.id));
       return {};
     case "forward":
       ws.forward(String(p.id), !!p.start);

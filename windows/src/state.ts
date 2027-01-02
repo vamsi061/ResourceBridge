@@ -31,8 +31,10 @@ import {
 } from "./core/monitor";
 import {
   type HostInfo,
+  type LinkSpeed,
   type Worker,
   LINUX_PROBE,
+  measureLink,
   newWorker,
   parseSshCommand,
   probeWorker,
@@ -118,6 +120,21 @@ interface Session {
   started: number;
   healthy: boolean;
   metrics: Metrics;
+  slowNote?: string;
+}
+
+/** Upload speed below this value makes remote weight loading very slow. */
+const SLOW_UPLOAD = 2 * MiB;
+
+function fmtSpeed(bytesPerSecond: number): string {
+  return `${size(bytesPerSecond)}/s`;
+}
+
+function fmtWait(seconds: number): string {
+  if (!isFinite(seconds) || seconds < 0) return "a long time";
+  if (seconds < 90) return `${Math.max(1, Math.round(seconds))} seconds`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} minutes`;
+  return `${(seconds / 3600).toFixed(1)} hours`;
 }
 
 export class Workspace {
@@ -128,6 +145,8 @@ export class Workspace {
   private gpu: string | null = null;
 
   hosts: Record<string, HostInfo> = {};
+  links: Record<string, LinkSpeed> = {};
+  private linksTesting = new Set<string>();
   failures: Record<string, string> = {};
   probing = new Set<string>();
   tunnels: Record<string, Tunnel> = {};
@@ -337,10 +356,93 @@ export class Workspace {
     return parseSshCommand(command);
   }
 
+  /** Save a worker from an SSH command or form fields, then connect and test it at once. */
+  connect(input: any): void {
+    let w: Worker;
+    if (typeof input?.command === "string" && input.command.trim()) {
+      w = parseSshCommand(input.command);
+    } else {
+      const raw = input?.worker ?? {};
+      w = {
+        id: typeof raw.id === "string" && raw.id ? raw.id : newWorker().id,
+        name: String(raw.name ?? "").trim(),
+        host: String(raw.host ?? "").trim(),
+        user: String(raw.user ?? "").trim(),
+        key: String(raw.key ?? "").trim(),
+        port: Number(raw.port) || 22,
+        rpcPort: Number(raw.rpcPort) || 50052,
+        enabled: raw.enabled !== false,
+        retry: !!raw.retry,
+        windows: !!raw.windows,
+      };
+      validateWorker(w);
+      if (!w.name) w.name = w.host;
+    }
+    const existing = this.prefs.workers.find(
+      (x) => x.host === w.host && x.user === w.user && x.port === w.port
+    );
+    if (existing) {
+      w = {
+        ...existing,
+        ...w,
+        id: existing.id,
+        name: w.name || existing.name,
+        rpcPort: w.rpcPort || existing.rpcPort,
+        enabled: true,
+        retry: true,
+      };
+    } else {
+      w.retry = true;
+    }
+    validateWorker(w);
+    if (existing) {
+      this.disconnect(existing.id);
+      const i = this.prefs.workers.findIndex((x) => x.id === existing.id);
+      this.prefs.workers[i] = w;
+    } else {
+      this.prefs.workers.push(w);
+    }
+    this.savePrefs();
+    this.notice = `Connecting to ${w.name} and testing the connection…`;
+    this.probe(w.id, !w.windows);
+    if (!w.windows) this.testLink(w.id);
+  }
+
+  /** Measure the link speed to a worker. A failed test is not fatal: it only skips the speed warning. */
+  async testLink(id: string): Promise<void> {
+    const w = this.worker(id);
+    if (!w || !w.enabled || w.windows || this.linksTesting.has(id)) return;
+    this.linksTesting.add(id);
+    this.busy++;
+    try {
+      const speed = await measureLink(w);
+      if (!speed || !this.prefs.workers.some((x) => x.id === id)) return;
+      this.links[id] = speed;
+      if (speed.up < SLOW_UPLOAD) {
+        this.notice = `Slow link to ${w.name}: upload is ${fmtSpeed(speed.up)}. Loading a model on this worker can take a long time.`;
+      }
+    } catch {
+      // The speed test is optional. Never block the connection for it.
+    } finally {
+      this.linksTesting.delete(id);
+      this.busy--;
+    }
+  }
+
+  private slowWorker(): { worker: Worker; speed: LinkSpeed } | null {
+    for (const w of this.prefs.workers) {
+      if (!w.enabled || this.excluded.has(w.id) || this.ports[w.id] == null) continue;
+      const speed = this.links[w.id];
+      if (speed && speed.up > 0 && speed.up < SLOW_UPLOAD) return { worker: w, speed };
+    }
+    return null;
+  }
+
   removeWorker(id: string): void {
     this.disconnect(id);
     this.prefs.workers = this.prefs.workers.filter((w) => w.id !== id);
     delete this.remoteModels[id];
+    delete this.links[id];
     this.savePrefs();
   }
 
@@ -362,12 +464,14 @@ export class Workspace {
       .then((info) => {
         if (!this.prefs.workers.some((x) => x.id === id)) return;
         this.hosts[id] = info;
-        if (!this.tunnels[id]) delete this.failures[id];
+        // A tunnel drop is not fixed by a good host probe. Keep that message until the tunnel is open again.
+        if (this.tunnels[id] || this.wanted[id] === undefined) delete this.failures[id];
         if (thenStart !== undefined) this.forward(id, thenStart);
       })
       .catch((e) => {
         delete this.hosts[id];
         this.failures[id] = errMessage(e);
+        if (this.notice.startsWith("Connecting")) this.notice = "";
       })
       .finally(() => {
         this.probing.delete(id);
@@ -415,6 +519,7 @@ export class Workspace {
         setTimeout(() => {
           if (this.tunnels[id] !== tunnel) return;
           this.ports[id] = port;
+          this.notice = `Connected to ${w.name}. Checking RPC devices…`;
           this.discover();
           // The remote RPC server may need a moment to start. Retry once if no device answered.
           setTimeout(() => {
@@ -432,6 +537,7 @@ export class Workspace {
             : `SSH connection closed (exit ${code}).`;
           this.failures[id] = reason;
           this.nextRetry[id] = Date.now() + 30000;
+          if (this.notice.startsWith("Connecting") || this.notice.startsWith("Connected")) this.notice = "";
           this.discover();
         });
       })
@@ -540,6 +646,9 @@ export class Workspace {
         if (this.discovery !== token) return;
         this.devices = list;
         this.checkedAt = Date.now();
+        if (this.notice.startsWith("Connected") && list.some((d) => d.remote)) {
+          this.notice = "Connection test passed. RPC device recognized.";
+        }
         const binary = tools.cli ?? tools.server;
         if (binary) {
           try {
@@ -884,6 +993,15 @@ export class Workspace {
     this.activeDevices = [...this.devices];
     this.activeName = model.name;
 
+    // Warn before a long wait when weights must cross a slow worker uplink.
+    let slowNote = "";
+    const slow = this.slowWorker();
+    if (slow) {
+      const seconds = model.bytes / Math.max(1, slow.speed.up);
+      slowNote = `Upload to ${slow.worker.name} is slow (${fmtSpeed(slow.speed.up)}). Loading weights may take about ${fmtWait(seconds)}.`;
+      this.notice = slowNote;
+    }
+
     const proc = Bun.spawn({
       cmd: [tools.server, ...args],
       stdin: "ignore",
@@ -899,6 +1017,7 @@ export class Workspace {
       started: Date.now(),
       healthy: false,
       metrics: this.metrics,
+      slowNote,
     };
     this.session = session;
 
@@ -936,7 +1055,7 @@ export class Workspace {
         if (this.session !== session) return;
         const ok = h.ok;
         this.healthy = ok;
-        this.healthMessage = ok ? "" : h.message;
+        this.healthMessage = ok ? "" : session.slowNote ? `${h.message}. ${session.slowNote}` : h.message;
         session.healthy = ok;
         if (ok && this.after == null) this.after = this.remainingNow;
         await sleep(ok ? 5000 : 2000);
@@ -1260,6 +1379,16 @@ export class Workspace {
       if (this.hosts[w.id] && !this.uniqueWorkers.includes(w)) {
         push("Duplicate machine", "Two profiles returned the same identity.", w.name + " excluded from RAM totals", "Use only one tunnel per physical host.", "SSH Connections");
       }
+      const speed = this.links[w.id];
+      if (speed && speed.up > 0 && speed.up < SLOW_UPLOAD && this.ports[w.id] != null) {
+        push(
+          "Slow worker link",
+          `Upload to ${w.name} is slow (${fmtSpeed(speed.up)}). Model weights sent to this worker can take hours to load.`,
+          `Upload ${fmtSpeed(speed.up)} • download ${fmtSpeed(speed.down)}`,
+          "Use a worker with a fast uplink (LAN or VPS), or use a smaller local model.",
+          "RAM Cluster"
+        );
+      }
     }
     if (this.serverStarted && !this.healthy && Date.now() - this.serverStarted > 90000) {
       push("Server not ready", "Slow transfers, unavailable workers or incompatible weights may delay loading.", this.metrics.events.slice(-1)[0] ?? "No healthy response within 90 seconds.", "Inspect loading events and check SSH connections.", "Inference");
@@ -1332,6 +1461,8 @@ export class Workspace {
       hosts: hosted,
       failures: this.failures,
       probing: [...this.probing],
+      links: this.links,
+      linksTesting: [...this.linksTesting],
       tunnelIds: Object.keys(this.tunnels),
       ports: this.ports,
       uniqueWorkerIds: this.uniqueWorkers.map((w) => w.id),

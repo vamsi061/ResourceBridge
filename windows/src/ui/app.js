@@ -250,6 +250,11 @@ function pageSSH() {
       const statusText = !w.enabled ? "Disabled" : probe ? "Checking" : !h ? "Offline" : "Probed";
       const tunnel = S.tunnelIds.includes(w.id);
       const port = S.ports[w.id];
+      const link = S.links[w.id];
+      const linkTesting = S.linksTesting.includes(w.id);
+      const linkHtml = link
+        ? `<div class="hint" style="margin:6px 0">Link: upload <b>${esc(fmt(link.up))}/s</b>, download ${esc(fmt(link.down))}/s${link.up < 2 * 1024 * 1024 ? ` <span class="warn-text">• slow upload • model loading can take hours</span>` : ""}</div>`
+        : linkTesting ? `<div class="hint" style="margin:6px 0">Testing link speed…</div>` : "";
       const tunnelBadge = tunnel && port != null ? badge(S.rpcDevices.some((d) => d.label === `127.0.0.1:${port}`) ? `RPC verified • ${port}` : `Tunnel • ${port}`, "bridge") : "";
       const hostHtml = h ? `
         <div class="grid2" style="margin:8px 0">
@@ -268,10 +273,12 @@ function pageSSH() {
           <button class="small danger" onclick="App.removeWorker('${w.id}')">Forget…</button>
         </div>
         <div class="hint" style="margin:6px 0">${esc(w.user)}@${esc(w.host)}  ·  Port ${w.port}  ·  ${w.key ? "Identity file" : "SSH agent"}</div>
+        ${linkHtml}
         ${hostHtml}
         ${S.failures[w.id] ? `<div class="warn-text">⚠ ${esc(S.failures[w.id])}</div>` : ""}
         <div class="row wrap" style="margin-top:8px">
           <button class="small" ${!w.enabled || probe ? "disabled" : ""} onclick="App.probe('${w.id}')">Probe</button>
+          ${!w.windows ? `<button class="small" ${!w.enabled || linkTesting ? "disabled" : ""} onclick="App.testSpeed('${w.id}')">Test speed</button>` : ""}
           ${tunnel
             ? `<button class="small" onclick="App.disconnect('${w.id}')">Disconnect</button>${tunnelBadge}`
             : `<button class="small" ${!w.enabled || probe ? "disabled" : ""} onclick="App.tunnel('${w.id}', false)">Tunnel to RPC</button>${!w.windows ? `<button class="small" ${!w.enabled || probe ? "disabled" : ""} onclick="App.tunnel('${w.id}', true)">Start RPC + tunnel</button>` : ""}`}
@@ -574,7 +581,8 @@ function workerModalHtml() {
   const w = modal.worker;
   return `<div class="overlay" onclick="if(event.target===this)App.closeModal()"><div class="dialog" style="width:min(540px,96vw)">
     <h2>SSH worker</h2>
-    <div class="row" style="margin:12px 0"><input data-keep="w_cmd" style="flex:1" placeholder="ssh -p 2222 user@host" value="${esc(modal.command)}" oninput="App.wcmd(this.value)"><button onclick="App.parseCmd()">Parse</button></div>
+    <div class="row" style="margin:12px 0"><input data-keep="w_cmd" style="flex:1" placeholder="Paste: ssh -p 2222 user@host" value="${esc(modal.command)}" oninput="App.wcmd(this.value)" onpaste="setTimeout(()=>App.connectFromModal(), 0)"><button onclick="App.parseCmd()">Parse</button></div>
+    <div class="hint" style="margin-bottom:6px">Paste an SSH command to connect and test at once. Fill the fields only to change details.</div>
     <div class="form-grid">
       <label class="field">Name<input data-keep="w_name" value="${esc(w.name)}" oninput="App.wf('name',this.value)"></label>
       <label class="field">Host<input data-keep="w_host" value="${esc(w.host)}" oninput="App.wf('host',this.value)"></label>
@@ -586,9 +594,9 @@ function workerModalHtml() {
       ${modal.useKey ? `<label class="field" style="grid-column:1/3">Identity file path<input data-keep="w_key" value="${esc(w.key)}" oninput="App.wf('key',this.value)" placeholder="C:\\Users\\you\\.ssh\\id_ed25519"></label>` : ""}
     </div>
     <label class="check" style="margin-top:12px"><input type="checkbox" ${w.retry ? "checked" : ""} onchange="App.wf('retry',this.checked)"> Retry interrupted sessions while open</label>
-    <div class="hint" style="margin-top:10px">Only the path to your key is saved. Unlock keys with ssh-agent. Saving does not connect. Windows workers need OpenSSH Server, PowerShell and a separately started RPC process.</div>
+    <div class="hint" style="margin-top:10px">Only the path to your key is saved. Unlock keys with ssh-agent. Connect saves the worker, tests SSH access, opens the RPC tunnel and checks for RPC devices. Windows workers need OpenSSH Server, PowerShell and a separately started RPC process.</div>
     ${modal.error ? `<div class="warn-text" style="margin-top:8px">${esc(modal.error)}</div>` : ""}
-    <div class="row" style="margin-top:16px"><span class="spacer"></span><button onclick="App.closeModal()">Cancel</button><button class="primary" onclick="App.saveWorker()">Save worker</button></div>
+    <div class="row" style="margin-top:16px"><span class="spacer"></span><button onclick="App.closeModal()">Cancel</button><button class="primary" onclick="App.connectFromModal()">Connect & test</button></div>
   </div></div>`;
 }
 
@@ -898,10 +906,27 @@ const App = {
     const res = await act("saveWorker", { worker: w });
     if (res.ok) { modal = null; render(); } else { modal.error = res.error; render(); }
   },
+  async connectFromModal() {
+    if (!modal || modal.kind !== "worker" || modal.connecting) return;
+    const cmd = (modal.command || "").trim();
+    let res;
+    if (cmd) {
+      res = await act("connectWorker", { command: cmd });
+    } else {
+      const w = { ...modal.worker };
+      w.port = Number(w.port) || 22;
+      w.rpcPort = Number(w.rpcPort) || 50052;
+      if (!modal.useKey) w.key = "";
+      if (modal.useKey && !w.key) { modal.error = "Enter the key file path."; render(); return; }
+      res = await act("connectWorker", { worker: w });
+    }
+    if (res.ok) { modal = null; page = "SSH Connections"; render(); } else { modal.error = res.error; render(); }
+  },
   removeWorker(id) { if (confirm("Close this app's SSH session and forget this worker?")) act("removeWorker", { id }); },
   toggleWorker(id, on) { act("setWorkerEnabled", { id, enabled: on }); },
   probe(id) { act("probe", { id }); },
   tunnel(id, start) { act("forward", { id, start }); },
+  testSpeed(id) { act("testSpeed", { id }); },
   disconnect(id) { act("disconnect", { id }); },
 
   // Storage

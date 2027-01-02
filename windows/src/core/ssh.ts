@@ -180,13 +180,14 @@ export function workerJob(w: Worker, action: WorkerAction): Job {
       if (!(action.local >= 1024 && action.local <= 65535)) throw new Failure("Invalid forwarding port.");
       args.push("-L", `127.0.0.1:${action.local}:127.0.0.1:${w.rpcPort}`);
       if (action.start) {
-        args[2] = "-tt";
         if (w.windows) throw new Failure("Start the Windows RPC process separately, then choose Tunnel.");
+        // Do not use a remote terminal (-tt). RPC traffic is binary. A pty line mode can change bytes, echo them back
+        // and close the tunnel on a control byte. Keep the session open with a silent sleep when the RPC server runs.
         // Reuse an RPC server that already listens on the port. Starting a second one fails to bind and closes the tunnel.
         remote =
           `p=${w.rpcPort}; ` +
-          `if command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -q "127\\.0\\.0\\.1:$p "; then exec cat; fi; ` +
-          `if command -v netstat >/dev/null 2>&1 && netstat -ltn 2>/dev/null | grep -q "127\\.0\\.0\\.1:$p "; then exec cat; fi; ` +
+          `if command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -q "127\\.0\\.0\\.1:$p "; then exec sleep 2147483647; fi; ` +
+          `if command -v netstat >/dev/null 2>&1 && netstat -ltn 2>/dev/null | grep -q "127\\.0\\.0\\.1:$p "; then exec sleep 2147483647; fi; ` +
           `for b in ggml-rpc-server rpc-server "$HOME/llama.cpp/build/bin/ggml-rpc-server" "$HOME/llama.cpp/build/bin/rpc-server"; do ` +
           `if command -v "$b" >/dev/null 2>&1; then exec "$b" --host 127.0.0.1 --port $p; fi; done; ` +
           `echo 'rpc-server not found' >&2; exit 127`;
@@ -204,6 +205,100 @@ export function workerJob(w: Worker, action: WorkerAction): Job {
 
 export function runJob(job: Job, opts: RunOptions = {}): Promise<string> {
   return runProcess(job.executable, job.args, opts).then((r) => r.stdout);
+}
+
+export interface LinkSpeed {
+  /** Bytes per second from this PC to the worker. */
+  up: number;
+  /** Bytes per second from the worker to this PC. */
+  down: number;
+  date: number;
+}
+
+const SPEED_UPLOAD_BYTES = 512 * 1024;
+const SPEED_DOWNLOAD_BYTES = 8 * 1024 * 1024;
+
+/** Run one short SSH command and measure its time and output bytes. */
+function timedSsh(job: Job, input: Uint8Array | null, timeoutMs: number): Promise<{ ms: number; bytes: number }> {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    let proc: ReturnType<typeof Bun.spawn>;
+    try {
+      proc = Bun.spawn({
+        cmd: [job.executable, ...job.args],
+        stdin: input ? "pipe" : "ignore",
+        stdout: "pipe",
+        stderr: "ignore",
+      });
+    } catch {
+      reject(new Failure("Cannot start the SSH speed test."));
+      return;
+    }
+    let bytes = 0;
+    let done = false;
+    const finish = (fn: () => void) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const timer = setTimeout(() => {
+      try {
+        proc.kill();
+      } catch {}
+      finish(() => reject(new Failure("Speed test timed out.")));
+    }, timeoutMs);
+    (async () => {
+      if (input && proc.stdin) {
+        try {
+          (proc.stdin as any).write(input);
+          await (proc.stdin as any).end();
+        } catch {}
+      }
+      if (proc.stdout) {
+        const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
+        while (true) {
+          const { done: end, value } = await reader.read();
+          if (end) break;
+          if (value) bytes += value.length;
+        }
+      }
+    })().catch(() => {});
+    proc.exited.then((code) => {
+      finish(() => {
+        if (code !== 0) reject(new Failure("Speed test failed."));
+        else resolve({ ms: Math.max(1, Date.now() - started), bytes });
+      });
+    });
+  });
+}
+
+/** Approximate link speed to a Linux worker. Returns null when the test cannot run. */
+export async function measureLink(w: Worker): Promise<LinkSpeed | null> {
+  if (w.windows) return null;
+  try {
+    validateWorker(w);
+    // A tiny command gives the SSH handshake time. Subtract it from the data runs.
+    const base = await timedSsh(workerJob(w, { kind: "command", remote: ":" }), null, 20000);
+    const upRun = await timedSsh(
+      workerJob(w, { kind: "command", remote: "wc -c >/dev/null" }),
+      new Uint8Array(SPEED_UPLOAD_BYTES),
+      45000
+    );
+    const downRun = await timedSsh(
+      workerJob(w, { kind: "command", remote: `dd if=/dev/zero bs=1024 count=${SPEED_DOWNLOAD_BYTES / 1024} 2>/dev/null` }),
+      null,
+      45000
+    );
+    const upSec = Math.max(0.05, (upRun.ms - base.ms) / 1000);
+    const downSec = Math.max(0.05, (downRun.ms - base.ms) / 1000);
+    const up = SPEED_UPLOAD_BYTES / upSec;
+    const down = SPEED_DOWNLOAD_BYTES / downSec;
+    if (!isFinite(up) || !isFinite(down) || up <= 0 || down <= 0) return null;
+    return { up, down, date: Date.now() };
+  } catch {
+    return null;
+  }
 }
 
 export interface HostInfo {
