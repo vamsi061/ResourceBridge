@@ -215,7 +215,15 @@ function pageCluster() {
         <span class="spacer"></span>
         ${S.hosts[w.id] ? `<span class="hint">${fmt(S.hosts[w.id].free)} available</span>` : ""}
         ${S.ports[w.id] != null ? badge("Port " + S.ports[w.id], "bridge") : `<button class="small" ${!w.enabled || S.probing.includes(w.id) ? "disabled" : ""} onclick="App.probe('${w.id}')">Connect</button>`}
-      </div>`).join("") : `<div class="hint">No SSH workers yet.</div>`}
+      </div>`).join("") : ""}${(S.prefs.lan || []).map((l) => {
+        const endpoint = `${l.host}:${l.rpcPort}`;
+        const dev = S.devices.find((d) => d.label === endpoint);
+        return `<div class="row" style="padding:4px 0">
+        <label class="check"><input type="checkbox" ${S.excluded.includes(l.id) ? "" : "checked"} onchange="App.exclude('${l.id}', this.checked)"> ${esc(l.name)}</label>
+        <span class="spacer"></span>
+        ${dev ? badge(`LAN • ${fmt(dev.free)} free`, "aqua") : `<span class="hint">LAN ${esc(endpoint)}${l.enabled ? " • not connected" : " • disabled"}</span>`}
+      </div>`;
+      }).join("")}${!S.prefs.workers.length && !(S.prefs.lan || []).length ? `<div class="hint">No SSH workers yet.</div>` : ""}
       <div class="row" style="margin-top:8px"><input data-keep="group_name" placeholder="Cluster name" style="flex:1" value=""><button onclick="App.saveGroup()">Save selection</button>
       <select onchange="App.loadGroup(this.value)"><option value="">Load cluster</option>${Object.keys(S.prefs.groups).sort().map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("")}</select></div>
       <div class="hint" style="margin-top:8px">Selected workers join inference after connecting. Check the device list before starting.</div>`;
@@ -286,7 +294,43 @@ function pageSSH() {
         </div>`);
     }).join("");
   }
-  return `<div class="row" style="margin-bottom:12px"><div class="hint">OpenSSH uses your local agent (ssh-agent) or a key file. Host verification is required.</div><span class="spacer"></span><button class="primary" onclick="App.openWorker(null)">＋ Add worker</button></div>${list}`;
+  return `<div class="row" style="margin-bottom:12px"><div class="hint">OpenSSH uses your local agent (ssh-agent) or a key file. Host verification is required.</div><span class="spacer"></span><button class="primary" onclick="App.openWorker(null)">＋ Add worker</button></div>${list}${lanPanelHtml()}`;
+}
+
+function lanPanelHtml() {
+  const lan = S.prefs.lan || [];
+  const scan = S.lanScan || { active: false, progress: 0, found: [], error: "" };
+  const added = (host, port) => lan.some((w) => w.host === host && w.rpcPort === port);
+  const foundRows = scan.found.map((f) => `<div class="row wrap" style="padding:4px 0">
+      <b>${esc(f.host)}</b><span class="hint">${esc(f.host)}:${f.rpcPort}</span>
+      ${f.ok ? badge(`${fmt(f.free)} free / ${fmt(f.total)}`, "aqua") : `<span class="warn-text">⚠ ${esc(f.error)}</span>`}
+      <span class="spacer"></span>
+      ${f.ok && !added(f.host, f.rpcPort) ? `<button class="small primary" onclick="App.addLan('${esc(f.host)}', ${f.rpcPort})">Add</button>` : added(f.host, f.rpcPort) ? badge("Added", "bridge") : ""}
+    </div>`).join("");
+  const hostRows = lan.map((w) => {
+    const endpoint = `${w.host}:${w.rpcPort}`;
+    const dev = S.devices.find((d) => d.label === endpoint);
+    return `<div class="row wrap" style="padding:4px 0">
+      <label class="check"><input type="checkbox" ${w.enabled ? "checked" : ""} onchange="App.setLanEnabled('${w.id}', this.checked)"> <b>${esc(w.name)}</b></label>
+      <span class="hint">${esc(endpoint)}</span>
+      ${dev ? badge(`${fmt(dev.free)} free`, "aqua") : w.enabled ? badge("Not connected", "orange") : badge("Disabled", "")}
+      <span class="spacer"></span>
+      <button class="small danger" onclick="App.removeLan('${w.id}')">Remove</button>
+    </div>`;
+  }).join("");
+  return `<div style="margin-top:14px">${panel("LAN devices • direct and fast", `
+    <div class="hint">On the other PC start the llama.cpp RPC server on all interfaces: <span class="mono">ggml-rpc-server --host 0.0.0.0 --port 50052</span>. Then allow port 50052 in its firewall. A LAN link is direct and much faster than a remote relay.</div>
+    <div class="row wrap" style="margin:8px 0">
+      <button class="small" ${scan.active ? "disabled" : ""} onclick="App.scanLan()">${scan.active ? `Scanning… ${scan.progress}%` : "Find LAN devices"}</button>
+      <span class="spacer"></span>
+      <input data-keep="lan_host" placeholder="192.168.1.20" style="width:140px">
+      <input data-keep="lan_port" placeholder="50052" style="width:80px" value="50052">
+      <button class="small" onclick="App.addLanManual()">Add by IP</button>
+    </div>
+    ${scan.error ? `<div class="warn-text" style="margin:6px 0">⚠ ${esc(scan.error)}</div>` : ""}
+    ${foundRows ? `<div class="hr"></div>${foundRows}` : ""}
+    ${hostRows ? `<div class="hr"></div>${hostRows}` : (!foundRows && !scan.active ? `<div class="hint" style="margin-top:6px">No LAN devices added yet.</div>` : "")}
+  `, "", "⌁")}</div>`;
 }
 
 function pageStorage() {
@@ -927,6 +971,16 @@ const App = {
   probe(id) { act("probe", { id }); },
   tunnel(id, start) { act("forward", { id, start }); },
   testSpeed(id) { act("testSpeed", { id }); },
+  scanLan() { act("scanLan"); },
+  addLan(host, rpcPort) { act("addLan", { host, rpcPort }); },
+  addLanManual() {
+    const host = (document.querySelector('[data-keep="lan_host"]')?.value || "").trim();
+    const rpcPort = Number(document.querySelector('[data-keep="lan_port"]')?.value || 50052) || 50052;
+    if (!host) return;
+    act("addLan", { host, rpcPort });
+  },
+  removeLan(id) { act("removeLan", { id }); },
+  setLanEnabled(id, on) { act("setLanEnabled", { id, enabled: on }); },
   disconnect(id) { act("disconnect", { id }); },
 
   // Storage

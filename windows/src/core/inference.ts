@@ -45,11 +45,20 @@ export interface Device {
   remote: boolean;
 }
 
-export function rpcArguments(ports: number[]): string[] {
-  if (new Set(ports).size !== ports.length || !ports.every((p) => p >= 1 && p <= 65535)) {
-    throw new Failure("Use distinct, valid loopback ports.");
+/** An RPC endpoint is `host:port`. A number means a loopback tunnel port. */
+export type RpcEndpoint = string | number;
+
+export function endpointLabel(ep: RpcEndpoint): string {
+  return typeof ep === "number" ? `127.0.0.1:${ep}` : ep;
+}
+
+export function rpcArguments(endpoints: RpcEndpoint[]): string[] {
+  const labels = endpoints.map(endpointLabel);
+  const valid = labels.every((l) => /^[A-Za-z0-9_.-]+:\d{1,5}$/.test(l) && Number(l.split(":").pop()) >= 1 && Number(l.split(":").pop()) <= 65535);
+  if (new Set(labels).size !== labels.length || !valid) {
+    throw new Failure("Use distinct, valid RPC endpoints.");
   }
-  return ports.length === 0 ? [] : ["--rpc", ports.map((p) => `127.0.0.1:${p}`).join(",")];
+  return labels.length === 0 ? [] : ["--rpc", labels.join(",")];
 }
 
 export function parseDevices(output: string): Device[] {
@@ -71,11 +80,11 @@ export function parseDevices(output: string): Device[] {
   return list;
 }
 
-export async function discoverDevices(tools: Toolchain, ports: number[]): Promise<Device[]> {
+export async function discoverDevices(tools: Toolchain, endpoints: RpcEndpoint[]): Promise<Device[]> {
   const binary = tools.cli ?? tools.server;
   // A missing llama.cpp build is an unconfigured state, not a device error.
   if (!binary) return [];
-  const args = [...rpcArguments(ports), "--list-devices"];
+  const args = [...rpcArguments(endpoints), "--list-devices"];
   let output: string;
   try {
     output = (await runProcess(binary, args, { timeout: 35 })).stdout;
@@ -83,11 +92,19 @@ export async function discoverDevices(tools: Toolchain, ports: number[]): Promis
     throw e;
   }
   const list = parseDevices(output);
+  const labels = endpoints.map(endpointLabel);
   // A CPU-only build lists `(none)`. Local CPU inference still works without devices.
-  if (list.length === 0 && ports.length === 0) return [];
-  for (const port of ports) {
-    if (!list.some((d) => d.remote && d.label === `127.0.0.1:${port}`)) {
-      throw new Failure(`RPC on port ${port} was not recognized. Check the tunnel and RPC protocol versions.`);
+  if (list.length === 0 && labels.length === 0) return [];
+  for (const ep of endpoints) {
+    const label = endpointLabel(ep);
+    if (!list.some((d) => d.remote && d.label === label)) {
+      if (typeof ep === "number") {
+        throw new Failure(`RPC on port ${ep} was not recognized. Check the tunnel and RPC protocol versions.`);
+      }
+      const port = label.split(":").pop();
+      throw new Failure(
+        `RPC at ${label} was not recognized. Start ggml-rpc-server with --host 0.0.0.0 --port ${port} on that device and allow the port in its firewall.`
+      );
     }
   }
   return list;
@@ -118,7 +135,7 @@ export function ratios(plan: Plan, count: number): number[] {
 export function planArguments(
   plan: Plan,
   modelPath: string,
-  ports: number[],
+  endpoints: RpcEndpoint[],
   devices: Device[],
   server = true
 ): string[] {
@@ -131,9 +148,9 @@ export function planArguments(
   ) {
     throw new Failure("Check model path, context (128–1048576), layer count and endpoint port.");
   }
-  const args = rpcArguments(ports);
-  if (ports.length > 0) {
-    if (!ports.every((p) => devices.some((d) => d.remote && d.label === `127.0.0.1:${p}`)) || !(plan.layers > 0)) {
+  const args = rpcArguments(endpoints);
+  if (endpoints.length > 0) {
+    if (!endpoints.every((ep) => devices.some((d) => d.remote && d.label === endpointLabel(ep))) || !(plan.layers > 0)) {
       throw new Failure("Verify all RPC devices and enable at least one offloaded layer.");
     }
   }
@@ -434,7 +451,14 @@ export interface MemorySlice {
 export class DeviceMemory {
   slices: MemorySlice[] = [];
   stale = false;
-  constructor(devices: Device[], external: number | null, managed: Map<number, WorkerLimit>, age: number, localCpuFree: number | null = null) {
+  constructor(
+    devices: Device[],
+    external: number | null,
+    managed: Map<number, WorkerLimit>,
+    age: number,
+    localCpuFree: number | null = null,
+    lanEndpoints: string[] = []
+  ) {
     if (!(age >= 0 && age <= 75)) {
       this.stale = true;
       return;
@@ -449,11 +473,16 @@ export class DeviceMemory {
     const budget = new Map<string, number>();
     const ids = new Set<string>();
     for (const d of devices) {
-      if (!d.remote) continue;
+      if (!d.remote || ids.has(d.id)) continue;
+      ids.add(d.id);
+      if (lanEndpoints.includes(d.label)) {
+        // LAN workers report their own free memory. No SSH tunnel or cgroup cap applies.
+        this.slices.push({ id: d.id, remote: true, free: d.free });
+        continue;
+      }
       const suffix = d.label.split(":").pop();
       const port = Number(suffix);
-      if (d.label !== `127.0.0.1:${port}` || ids.has(d.id)) continue;
-      ids.add(d.id);
+      if (d.label !== `127.0.0.1:${port}`) continue;
       if (external != null) {
         if (external !== port) continue;
         this.slices.push({ id: d.id, remote: true, free: d.free });

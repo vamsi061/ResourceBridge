@@ -43,6 +43,7 @@ import {
 } from "./core/ssh";
 import { type Device, type Metrics as MetricsType, DeviceMemory, Metrics, type Plan, type Reply, type Toolchain, type WorkerLimit, defaultPlan, discoverDevices, findToolchain, healthStatus, healthy, isReadable, planArguments, quoteArgs, ratios, respond, runEstimate } from "./core/inference";
 import { type Model, estimateModel, remoteModels, scanCatalog } from "./core/models";
+import { type LanWorker, newLanWorker, scanLanHosts, validateLanWorker } from "./core/lan";
 import { prepareModel } from "./core/modelCache";
 import { downloadLlama, installedBinary, pickFolder } from "./core/llamaInstall";
 import {
@@ -73,6 +74,7 @@ import {
 
 export interface Preferences {
   workers: Worker[];
+  lan: LanWorker[];
   plan: Plan;
   bin: string;
   folders: string[];
@@ -83,7 +85,25 @@ export interface Preferences {
 const prefsFile = path.join(dataDir, "settings.json");
 
 function defaultPrefs(): Preferences {
-  return { workers: [], plan: defaultPlan(), bin: "", folders: [], groups: {}, interval: 3 };
+  return { workers: [], lan: [], plan: defaultPlan(), bin: "", folders: [], groups: {}, interval: 3 };
+}
+
+function loadLan(raw: any): LanWorker[] {
+  if (!Array.isArray(raw)) return [];
+  const list: LanWorker[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const w = newLanWorker(String(item.host ?? ""), Number(item.rpcPort) || 50052, String(item.name ?? ""));
+    if (typeof item.id === "string" && item.id) w.id = item.id;
+    w.enabled = item.enabled !== false;
+    try {
+      validateLanWorker(w);
+      list.push(w);
+    } catch {
+      // Skip invalid saved entries instead of breaking the whole settings file.
+    }
+  }
+  return list;
 }
 
 function loadPrefs(): Preferences {
@@ -93,6 +113,7 @@ function loadPrefs(): Preferences {
     const d = defaultPrefs();
     return {
       workers: Array.isArray(raw.workers) ? raw.workers : [],
+      lan: loadLan(raw.lan),
       plan: { ...d.plan, ...(raw.plan || {}) },
       bin: typeof raw.bin === "string" ? raw.bin : "",
       folders: Array.isArray(raw.folders) ? raw.folders : [],
@@ -147,6 +168,13 @@ export class Workspace {
   hosts: Record<string, HostInfo> = {};
   links: Record<string, LinkSpeed> = {};
   private linksTesting = new Set<string>();
+  lanScan: { active: boolean; progress: number; found: any[]; error: string } = {
+    active: false,
+    progress: 0,
+    found: [],
+    error: "",
+  };
+  private lanToken = "";
   failures: Record<string, string> = {};
   probing = new Set<string>();
   tunnels: Record<string, Tunnel> = {};
@@ -446,6 +474,91 @@ export class Workspace {
     this.savePrefs();
   }
 
+  // ---------- LAN workers ----------
+  addLan(input: any): void {
+    const host = String(input?.host ?? "").trim();
+    const rpcPort = Number(input?.rpcPort) || 50052;
+    const name = String(input?.name ?? "").trim();
+    const w = newLanWorker(host, rpcPort, name);
+    validateLanWorker(w);
+    if (this.prefs.lan.some((x) => x.host === w.host && x.rpcPort === w.rpcPort)) {
+      throw new Failure("This LAN device is already in the list.");
+    }
+    this.prefs.lan.push(w);
+    this.savePrefs();
+    this.discover();
+  }
+
+  removeLan(id: string): void {
+    this.prefs.lan = this.prefs.lan.filter((w) => w.id !== id);
+    this.excluded.delete(id);
+    this.savePrefs();
+    this.discover();
+  }
+
+  setLanEnabled(id: string, enabled: boolean): void {
+    const w = this.prefs.lan.find((x) => x.id === id);
+    if (!w) return;
+    w.enabled = enabled;
+    this.savePrefs();
+    this.discover();
+  }
+
+  /** Scan the local network for devices with an open RPC port and verify each one with llama.cpp. */
+  scanLan(port = 50052): void {
+    if (this.lanScan.active) return;
+    const tools = this.tools;
+    if (!tools.cli && !tools.server) {
+      this.lanScan = { active: false, progress: 0, found: [], error: "llama.cpp is not set up. Choose a build in Settings first." };
+      return;
+    }
+    this.lanScan = { active: true, progress: 0, found: [], error: "" };
+    const token = rid();
+    this.lanToken = token;
+    scanLanHosts(port, (done, total) => {
+      if (this.lanToken !== token) return;
+      this.lanScan.progress = total ? Math.round((done / total) * 100) : 100;
+    })
+      .then(async (hosts) => {
+        if (this.lanToken !== token) return;
+        const found: any[] = [];
+        for (const h of hosts) {
+          if (this.lanToken !== token) return;
+          const endpoint = `${h.host}:${port}`;
+          try {
+            const list = await discoverDevices(tools, [endpoint]);
+            const dev = list.find((d) => d.remote && d.label === endpoint);
+            found.push({
+              host: h.host,
+              rpcPort: port,
+              ok: !!dev,
+              total: dev?.total ?? 0,
+              free: dev?.free ?? 0,
+              error: dev ? "" : "Port is open but llama.cpp RPC did not answer.",
+            });
+          } catch (e) {
+            found.push({ host: h.host, rpcPort: port, ok: false, total: 0, free: 0, error: errMessage(e) });
+          }
+        }
+        if (this.lanToken !== token) return;
+        if (found.length === 0) {
+          this.lanScan = {
+            active: false,
+            progress: 100,
+            found: [],
+            error:
+              "No LAN device found. On the other device run: ggml-rpc-server --host 0.0.0.0 --port 50052 and allow the port in its firewall. Then add its IP address below.",
+          };
+        } else {
+          this.lanScan = { active: false, progress: 100, found, error: "" };
+        }
+      })
+      .catch((e) => {
+        if (this.lanToken !== token) return;
+        this.lanScan = { active: false, progress: 0, found: [], error: errMessage(e) };
+      });
+  }
+
   setWorkerEnabled(id: string, enabled: boolean): void {
     const w = this.worker(id);
     if (!w) return;
@@ -611,6 +724,18 @@ export class Workspace {
     }
     return list;
   }
+  get selectedLanEndpoints(): string[] {
+    if (this.external != null) return [];
+    const list: string[] = [];
+    for (const w of this.prefs.lan) {
+      if (!this.excluded.has(w.id) && w.enabled) list.push(`${w.host}:${w.rpcPort}`);
+    }
+    return list;
+  }
+  /** All RPC endpoints in use: local tunnel ports plus direct LAN addresses. */
+  get selectedEndpoints(): (string | number)[] {
+    return [...this.selectedPorts, ...this.selectedLanEndpoints];
+  }
   get rpcDevices(): Device[] {
     return this.devices.filter((d) => d.remote);
   }
@@ -640,7 +765,7 @@ export class Workspace {
       return;
     }
     this.discovering = true;
-    const ports = this.selectedPorts;
+    const ports = this.selectedEndpoints;
     discoverDevices(tools, ports)
       .then(async (list) => {
         if (this.discovery !== token) return;
@@ -901,7 +1026,7 @@ export class Workspace {
     }
     const age = this.checkedAt != null ? Math.max(0, (Date.now() - this.checkedAt) / 1000) : Infinity;
     const last = this.samples[this.samples.length - 1];
-    return new DeviceMemory(this.devices, this.external, map, age, last?.available ?? os.freemem());
+    return new DeviceMemory(this.devices, this.external, map, age, last?.available ?? os.freemem(), this.selectedLanEndpoints);
   }
   get remainingNow(): number | null {
     if (!this.session || this.before == null || this.metrics.buffers <= 0) return null;
@@ -924,7 +1049,7 @@ export class Workspace {
     if (!model || model.problem || model.remote || !isReadable(model.path)) {
       throw new Failure("Choose a readable model in Models.");
     }
-    if (this.selectedPorts.length > 0 && this.deviceError) throw new Failure(this.deviceError);
+    if (this.selectedEndpoints.length > 0 && this.deviceError) throw new Failure(this.deviceError);
     if (model.staging && model.bytes + 256 * MiB > (localDiskFree() ?? 0)) {
       throw new Failure("Insufficient local staging space for network weights.");
     }
@@ -969,9 +1094,9 @@ export class Workspace {
     const tools = this.tools;
     if (!tools.server) throw new Failure("llama.cpp is not set up. Open Settings and choose the folder that has llama-server.exe.");
     if (!(await portAvailable(this.prefs.plan.port))) throw new Failure(`Port ${this.prefs.plan.port} is in use. Select another port.`);
-    const args = planArguments(this.prefs.plan, modelPath, this.selectedPorts, this.devices, true);
+    const args = planArguments(this.prefs.plan, modelPath, this.selectedEndpoints, this.devices, true);
     const reading = this.reading;
-    if (this.selectedPorts.length > 0 && reading.slices.filter((s) => s.remote).length !== this.rpcDevices.length) {
+    if (this.selectedEndpoints.length > 0 && reading.slices.filter((s) => s.remote).length !== this.rpcDevices.length) {
       throw new Failure("A worker is stale or duplicated. Refresh RAM Cluster first.");
     }
     this.sessionMemory = reading;
@@ -1090,7 +1215,7 @@ export class Workspace {
     const model = this.selected;
     const cli = this.tools.cli;
     if (!model || !cli) throw new Failure("Choose a readable model and a llama.cpp build first.");
-    const args = planArguments(this.prefs.plan, model.path, this.selectedPorts, this.devices, false);
+    const args = planArguments(this.prefs.plan, model.path, this.selectedEndpoints, this.devices, false);
     return quoteArgs(cli, args);
   }
 
@@ -1448,6 +1573,7 @@ export class Workspace {
     return {
       prefs: {
         workers: this.prefs.workers,
+        lan: this.prefs.lan,
         plan: this.prefs.plan,
         bin: this.prefs.bin,
         folders: this.prefs.folders,
@@ -1477,6 +1603,8 @@ export class Workspace {
       excluded: [...this.excluded],
       version: this.version,
       selectedPorts: this.selectedPorts,
+      selectedEndpoints: this.selectedEndpoints,
+      lanScan: this.lanScan,
       rpcDevices: this.rpcDevices,
       rpcFree: this.rpcFree,
       catalog: this.catalog,

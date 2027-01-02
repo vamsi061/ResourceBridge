@@ -31,6 +31,18 @@ async function handleAction(type: string, p: any): Promise<any> {
     case "removeWorker":
       ws.removeWorker(String(p.id));
       return {};
+    case "scanLan":
+      ws.scanLan(Number(p.port) || 50052);
+      return {};
+    case "addLan":
+      ws.addLan(p);
+      return {};
+    case "removeLan":
+      ws.removeLan(String(p.id));
+      return {};
+    case "setLanEnabled":
+      ws.setLanEnabled(String(p.id), !!p.enabled);
+      return {};
     case "setWorkerEnabled":
       ws.setWorkerEnabled(String(p.id), !!p.enabled);
       return {};
