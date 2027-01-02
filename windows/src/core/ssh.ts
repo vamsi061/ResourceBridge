@@ -215,7 +215,8 @@ export interface LinkSpeed {
   date: number;
 }
 
-const SPEED_UPLOAD_BYTES = 512 * 1024;
+// Use samples large enough that the data time is well above the SSH handshake noise.
+const SPEED_UPLOAD_BYTES = 8 * 1024 * 1024;
 const SPEED_DOWNLOAD_BYTES = 8 * 1024 * 1024;
 
 /** Run one short SSH command and measure its time and output bytes. */
@@ -290,8 +291,8 @@ export async function measureLink(w: Worker): Promise<LinkSpeed | null> {
       null,
       45000
     );
-    const upSec = Math.max(0.05, (upRun.ms - base.ms) / 1000);
-    const downSec = Math.max(0.05, (downRun.ms - base.ms) / 1000);
+    const upSec = Math.max(0.2, (upRun.ms - base.ms) / 1000);
+    const downSec = Math.max(0.2, (downRun.ms - base.ms) / 1000);
     const up = SPEED_UPLOAD_BYTES / upSec;
     const down = SPEED_DOWNLOAD_BYTES / downSec;
     if (!isFinite(up) || !isFinite(down) || up <= 0 || down <= 0) return null;
