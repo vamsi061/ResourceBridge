@@ -1,6 +1,6 @@
 import path from "node:path";
 import fs from "node:fs";
-import { Failure, expandHome, home, isFile, rid, runProcess, which, type RunOptions } from "./util";
+import { Failure, ensureDir, expandHome, home, isFile, rid, runProcess, which, type RunOptions } from "./util";
 
 export interface Worker {
   id: string;
@@ -147,10 +147,15 @@ export interface Job {
 
 export function workerJob(w: Worker, action: WorkerAction): Job {
   validateWorker(w);
+  // Accept-new needs the .ssh folder to save the host key.
+  try {
+    ensureDir(path.join(home, ".ssh"));
+  } catch {}
   const args: string[] = [
     "-F", nullConfig(), "-T",
     "-o", "BatchMode=yes",
-    "-o", "StrictHostKeyChecking=yes",
+    // Accept a new host key on first contact; a changed key is still refused.
+    "-o", "StrictHostKeyChecking=accept-new",
     "-o", "UpdateHostKeys=no",
     "-o", "ForwardAgent=no",
     "-o", "ConnectTimeout=10",

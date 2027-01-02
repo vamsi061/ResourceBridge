@@ -64,6 +64,12 @@ async function handleAction(type: string, p: any): Promise<any> {
     case "setPrefs":
       ws.setPrefs(p.patch ?? {});
       return {};
+    case "installLlama":
+      ws.installLlama(true);
+      return {};
+    case "browseLlama":
+      await ws.chooseLlamaFolder();
+      return {};
     case "scanStorage":
       ws.scanStorage();
       return {};

@@ -31,11 +31,11 @@ cd windows
 bun run build
 ```
 
-The executable is written to `windows\dist\ResourceBridge.exe`. Windows OpenSSH must be installed for SSH workers. Verify each host key in a terminal before connecting through the app.
+The executable is written to `windows\dist\ResourceBridge.exe`. Windows OpenSSH must be installed for SSH workers. A new host key is accepted on first contact and saved to your known hosts file. A changed host key is refused.
 
 ## Connect a worker
 
-Use a private, trusted machine. Verify its SSH host key through a separate trusted channel, then establish a normal Terminal connection before using ResourceBridge. Unlock your SSH identity in the agent. The app uses noninteractive OpenSSH with strict host checks and ignores user SSH config files. Enter a real hostname or address and port. ProxyJump and config aliases are outside this release.
+Use a private, trusted machine. Verify its SSH host key through a separate trusted channel. Unlock your SSH identity in the agent. The app uses noninteractive OpenSSH with strict host checks and ignores user SSH config files. On Windows, a new host key is accepted on first contact; a changed key is refused. Enter a real hostname or address and port. ProxyJump and config aliases are outside this release.
 
 ```sh
 ssh -p 2222 user@worker.example

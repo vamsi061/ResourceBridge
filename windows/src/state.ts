@@ -42,6 +42,7 @@ import {
 import { type Device, type Metrics as MetricsType, DeviceMemory, Metrics, type Plan, type Reply, type Toolchain, type WorkerLimit, defaultPlan, discoverDevices, findToolchain, healthStatus, healthy, isReadable, planArguments, quoteArgs, ratios, respond, runEstimate } from "./core/inference";
 import { type Model, estimateModel, remoteModels, scanCatalog } from "./core/models";
 import { prepareModel } from "./core/modelCache";
+import { downloadLlama, installedBinary, pickFolder } from "./core/llamaInstall";
 import {
   Cancelled,
   type DownloadRecord,
@@ -142,6 +143,8 @@ export class Workspace {
   deviceError = "";
   checkedAt: number | null = null;
   discovering = false;
+  llamaSetup: { active: boolean; progress: number; message: string; error: string } = { active: false, progress: 0, message: "", error: "" };
+  private llamaAttempted = false;
   private discovery = rid();
   external: number | null = null;
   excluded = new Set<string>();
@@ -515,8 +518,22 @@ export class Workspace {
     this.discovery = token;
     if (!preserve) this.devices = [];
     this.deviceError = "";
-    this.discovering = true;
     const tools = this.tools;
+    if (!tools.cli && !tools.server) {
+      // No llama.cpp build. Use one the app already downloaded, or download it now.
+      const installed = installedBinary();
+      if (installed) {
+        this.prefs.bin = installed;
+        this.savePrefs();
+        this.discover(preserve);
+        return;
+      }
+      if (!this.prefs.bin && !this.llamaAttempted) this.installLlama();
+      this.checkedAt = Date.now();
+      this.discovering = false;
+      return;
+    }
+    this.discovering = true;
     const ports = this.selectedPorts;
     discoverDevices(tools, ports)
       .then(async (list) => {
@@ -580,6 +597,41 @@ export class Workspace {
     if (!(this.prefs.plan.port >= 1024 && this.prefs.plan.port <= 65535)) throw new Failure("Port must be between 1024 and 65535.");
     this.savePrefs();
   }
+  installLlama(force = false): void {
+    if (this.llamaSetup.active) return;
+    if (force) this.llamaAttempted = false;
+    this.llamaAttempted = true;
+    this.llamaSetup = { active: true, progress: 0, message: "Finding the latest llama.cpp build…", error: "" };
+    downloadLlama((fraction, message) => {
+      if (this.llamaSetup.active) {
+        this.llamaSetup.progress = fraction;
+        this.llamaSetup.message = message;
+      }
+    })
+      .then((folder) => {
+        this.prefs.bin = folder;
+        this.savePrefs();
+        this.llamaSetup = { active: false, progress: 1, message: "llama.cpp is ready.", error: "" };
+        this.discover();
+      })
+      .catch((e) => {
+        this.llamaSetup = { active: false, progress: 0, message: "", error: errMessage(e) };
+      });
+  }
+
+  async chooseLlamaFolder(): Promise<void> {
+    const folder = await pickFolder("Select the llama.cpp folder that has llama-server.exe");
+    if (!folder) return;
+    const tools = findToolchain(folder);
+    if (!tools.cli && !tools.server) {
+      throw new Failure("No llama-server.exe or llama-cli.exe is in that folder.");
+    }
+    this.llamaSetup = { active: false, progress: 1, message: "", error: "" };
+    this.prefs.bin = folder;
+    this.savePrefs();
+    this.discover();
+  }
+
   setPrefs(patch: any): void {
     if (patch.interval != null && [1, 3, 5, 10].includes(Number(patch.interval))) {
       this.prefs.interval = Number(patch.interval);
@@ -768,7 +820,7 @@ export class Workspace {
       throw new Failure("Insufficient local staging space for network weights.");
     }
     const tools = this.tools;
-    if (!tools.server) throw new Failure("llama-server.exe not found. Select a compatible build in Settings.");
+    if (!tools.server) throw new Failure("llama.cpp is not set up. Open Settings and choose the folder that has llama-server.exe.");
     if (!(await portAvailable(this.prefs.plan.port))) {
       throw new Failure(`Port ${this.prefs.plan.port} is in use. Select another port.`);
     }
@@ -806,7 +858,7 @@ export class Workspace {
   private async launchServer(model: Model, modelPath: string): Promise<void> {
     if (this.session) throw new Failure("A server is already running. Stop it first.");
     const tools = this.tools;
-    if (!tools.server) throw new Failure("llama-server.exe not found. Select a compatible build in Settings.");
+    if (!tools.server) throw new Failure("llama.cpp is not set up. Open Settings and choose the folder that has llama-server.exe.");
     if (!(await portAvailable(this.prefs.plan.port))) throw new Failure(`Port ${this.prefs.plan.port} is in use. Select another port.`);
     const args = planArguments(this.prefs.plan, modelPath, this.selectedPorts, this.devices, true);
     const reading = this.reading;
@@ -1212,7 +1264,8 @@ export class Workspace {
     if (this.serverStarted && !this.healthy && Date.now() - this.serverStarted > 90000) {
       push("Server not ready", "Slow transfers, unavailable workers or incompatible weights may delay loading.", this.metrics.events.slice(-1)[0] ?? "No healthy response within 90 seconds.", "Inspect loading events and check SSH connections.", "Inference");
     }
-    if (!this.tools.server) {
+    const tools = this.tools;
+    if (!tools.server && (tools.cli || this.prefs.bin)) {
       push("No server executable", "The llama.cpp build may be incomplete.", "llama-server.exe missing", "Choose a trusted binary folder.", "Settings");
     }
     if (this.deviceError) {
@@ -1354,6 +1407,7 @@ export class Workspace {
       reply: this.reply,
       sending: this.sending,
       tools: { cli: tools.cli, server: tools.server, rpc: tools.rpc },
+      llamaSetup: this.llamaSetup,
       jobs: this.jobs,
       runningId: this.runningId,
       rate: this.rate,

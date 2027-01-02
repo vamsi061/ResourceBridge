@@ -113,6 +113,9 @@ const CHILD_MESSAGES: [string, string][] = [
 
 export function mapProcessError(output: string, code: number): string {
   const lower = output.toLowerCase();
+  if (lower.includes("remote host identification has changed")) {
+    return "The SSH host key changed. Verify the new fingerprint, remove the old key from known_hosts, then retry.";
+  }
   for (const [key, value] of CHILD_MESSAGES) {
     if (lower.includes(key)) return value;
   }

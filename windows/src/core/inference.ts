@@ -10,7 +10,7 @@ export interface Toolchain {
 
 export function findToolchain(bin: string): Toolchain {
   const roots: string[] = [];
-  if (bin) roots.push(bin);
+  if (bin) roots.push(bin, path.join(bin, "build", "bin"));
   else {
     roots.push(path.join(home, "llama.cpp", "build", "bin"));
     roots.push(path.join(home, "llama.cpp"));
@@ -73,7 +73,8 @@ export function parseDevices(output: string): Device[] {
 
 export async function discoverDevices(tools: Toolchain, ports: number[]): Promise<Device[]> {
   const binary = tools.cli ?? tools.server;
-  if (!binary) throw new Failure("Choose a llama.cpp build with llama-cli.exe or llama-server.exe in Settings.");
+  // A missing llama.cpp build is an unconfigured state, not a device error.
+  if (!binary) return [];
   const args = [...rpcArguments(ports), "--list-devices"];
   let output: string;
   try {
@@ -82,7 +83,8 @@ export async function discoverDevices(tools: Toolchain, ports: number[]): Promis
     throw e;
   }
   const list = parseDevices(output);
-  if (list.length === 0) throw new Failure("No devices reported. Check the llama.cpp build options and GPU drivers.");
+  // A CPU-only build lists `(none)`. Local CPU inference still works without devices.
+  if (list.length === 0 && ports.length === 0) return [];
   for (const port of ports) {
     if (!list.some((d) => d.remote && d.label === `127.0.0.1:${port}`)) {
       throw new Failure(`RPC on port ${port} was not recognized. Check the tunnel and RPC protocol versions.`);

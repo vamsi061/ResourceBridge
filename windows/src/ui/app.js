@@ -380,10 +380,25 @@ function estimate(m) {
   return { kv, overhead, needed, staging, verdict };
 }
 
+function llamaSetupHtml() {
+  const l = S.llamaSetup || { active: false, progress: 0, message: "", error: "" };
+  if (l.active) {
+    return `<div class="notice" style="margin-top:10px"><span>ℹ</span><div style="flex:1">
+      <div>${esc(l.message || "Downloading llama.cpp…")}</div>
+      <div class="progress" style="height:8px;margin-top:6px"><span style="width:${Math.round((l.progress || 0) * 100)}%"></span></div>
+    </div></div>`;
+  }
+  return `<div class="notice" style="margin-top:10px"><span>ℹ</span><span style="flex:1">llama.cpp is not set up yet. Inference needs a llama.cpp build with llama-server.exe. ${l.error ? `<span class="warn-text">${esc(l.error)}</span> ` : ""}Download it now, or choose a folder that already has llama.cpp.</span>
+    <button class="small" onclick="App.installLlama()">Download llama.cpp</button>
+    <button class="small" onclick="App.browseLlama()">Choose folder…</button>
+    <button class="small" onclick="App.go('Settings')">Settings</button></div>`;
+}
+
 function pageInference() {
   const running = !!S.session || S.preparingModel;
   const sel = S.models.find((m) => m.id === S.selectedId) || null;
-  const canStart = !!sel && !sel.problem && !sel.remote && !S.discovering;
+  const hasServer = !!S.tools.server;
+  const canStart = !!sel && !sel.problem && !sel.remote && !S.discovering && hasServer;
   const statusBadge = running ? badge(S.preparingModel ? "Preparing local model" : S.healthy ? "Healthy" : (S.healthMessage || "Starting"), S.healthy ? "aqua" : "orange") : badge("Stopped");
   const loadingHtml = (() => {
     if (S.preparingModel) return `<div class="progress-box">
@@ -420,8 +435,9 @@ function pageInference() {
           ${sel ? `<button class="small primary" ${canStart ? "" : "disabled"} onclick="App.startServer()">▶ Start server</button>` : ""}
           <button class="small" onclick="App.go('Models')">Manage models</button>
           ${sel && S.tools.cli ? `<button class="small" ${S.discovering ? "disabled" : ""} onclick="App.copyCli()">Copy CLI command</button>` : ""}</div>
-        <div class="hint" style="margin-top:6px">Pick a model from the list. The server starts by itself.</div>
+        <div class="hint" style="margin-top:6px">${hasServer ? "Pick a model from the list. The server starts by itself." : ""}</div>
         <div style="margin-top:10px">${planEditor("inf", true, false)}</div>`}
+    ${!running && !hasServer ? llamaSetupHtml() : ""}
     <div class="hr"></div>
     ${detail("Devices", (running ? S.activeDevices : S.devices).map((d) => d.id).join(", ") || "Default")}
     <div class="row" style="margin-top:6px"><span class="mono">${esc(S.baseURL)}</span><span class="spacer"></span><button class="small" onclick="App.go('Integrations')">Connect Codex</button></div>
@@ -543,7 +559,9 @@ function pageSettings() {
       ${detail("Local RPC binary", S.tools.rpc || "Unavailable")}
       <div class="hint" style="margin:8px 0">Only choose a trusted build. Refresh executes device discovery. Default paths include ~\\llama.cpp\\build\\bin and PATH.</div>
       <div class="row wrap"><input data-keep="bin_input" placeholder="Binary folder, e.g. C:\\llama.cpp\\build\\bin" style="flex:1;min-width:240px" value="${esc(S.prefs.bin)}">
-        <button onclick="App.setBin()">Use this folder</button><button onclick="App.defaultBin()">Use default paths</button></div>`, "", "⌨")}
+        <button onclick="App.setBin()">Use this folder</button><button onclick="App.browseLlama()">Browse…</button><button onclick="App.defaultBin()">Use default paths</button></div>
+      <div class="row wrap" style="margin-top:8px"><button class="small" onclick="App.installLlama()">Download llama.cpp</button>
+        <span class="hint">${S.llamaSetup?.active ? esc(S.llamaSetup.message || "Downloading llama.cpp…") : S.llamaSetup?.error ? `<span class="warn-text">${esc(S.llamaSetup.error)}</span>` : "Downloads a Windows x64 build from the official llama.cpp releases into %LOCALAPPDATA%\\ResourceBridge\\llama.cpp."}</span></div>`, "", "⌨")}
     ${panel("Model folders", `
       ${S.prefs.folders.length ? S.prefs.folders.map((p) => `<div class="row" style="padding:2px 0"><span class="mono">${esc(p)}</span><span class="spacer"></span><button class="small" onclick="App.removeFolder(${esc(JSON.stringify(p))})">Stop indexing</button></div>`).join("") : `<div class="hint">No extra folders.</div>`}
       <div class="row" style="margin-top:8px"><input data-keep="settings_folder" placeholder="Folder path, e.g. D:\\Models" style="flex:1" value=""><button onclick="App.addFolderFrom('settings_folder')">Add folder</button></div>
@@ -915,12 +933,16 @@ const App = {
   scanSSH(id) { if (id) act("indexSSH", { workerId: id }); },
   async useModel(id) {
     const res = await act("selectModel", { id });
-    if (res.ok) { page = "Inference"; render(); await act("startServer"); }
+    if (res.ok) {
+      page = "Inference";
+      render();
+      if (S.tools.server) await act("startServer");
+    }
   },
   async pickModelAndStart(id) {
     if (!id) return;
     const res = await act("selectModel", { id });
-    if (res.ok) await act("startServer");
+    if (res.ok && S.tools.server) await act("startServer");
   },
   reveal(path) { act("reveal", { path }); },
 
@@ -1027,6 +1049,8 @@ const App = {
   // Settings
   setInterval(v) { act("setPrefs", { patch: { interval: Number(v) } }); },
   setBin() { const v = document.querySelector('[data-keep="bin_input"]')?.value || ""; act("setPrefs", { patch: { bin: v } }); },
+  installLlama() { act("installLlama"); },
+  browseLlama() { act("browseLlama"); },
   defaultBin() { const el = document.querySelector('[data-keep="bin_input"]'); if (el) el.value = ""; act("setPrefs", { patch: { bin: "" } }); },
 };
 
